@@ -1480,7 +1480,14 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
      * The default implementation filters {@link #getCredentialsInItemGroup(Class, ItemGroup, Authentication, List, Run)},
      * so a provider only needs to override that method to become run-aware for ID-based lookups too; this
      * overload only needs overriding directly if run-awareness can make ID-based lookup itself cheaper or more
-     * precise than filtering the full list would.
+     * precise than filtering the full list would.<br/>
+     *
+     * NOTE: If a provider overrides the non-Run-aware implementation of
+     * {@link #getCredentialByIdInItemGroup(String, Class, ItemGroup, Authentication, List)}
+     * method and calls this one with {@code run==null}, that customized implementation
+     * will be used.<br/>
+     *
+     * If some fancier logic is needed, this method can be overridden altogether.
      *
      * @param <C>                the credentials type.
      * @param id                 the ID of the credential to find.
@@ -1500,6 +1507,21 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
                                                                     @NonNull Authentication authentication,
                                                                     @NonNull List<DomainRequirement> domainRequirements,
                                                                     @CheckForNull Run<?, ?> run) {
+        // This default implementation generally bypasses existing five-argument
+        // (non run-aware) getCredentialByIdInItemGroup overrides, which replaces
+        // direct ID lookup with full enumeration when run is not null. This loses
+        // optimized lookups such as ByIdTest.LazyProvider2 and can miss credentials
+        // available only through an ID override. Delegate to an existing ID-lookup
+        // override before falling back to the run-aware list.
+        // If some fancier logic is needed, this method can be overridden.
+        if (Util.isOverridden(CredentialsProvider.class, getClass(), "getCredentialByIdInItemGroup", String.class, Class.class, ItemGroup.class, Authentication.class, List.class)) {
+            if (run == null) {
+                // Use the overridden implementation of non-run-aware getCredentialByIdInItemGroup()
+                return getCredentialByIdInItemGroup(id, type, itemGroup, authentication, domainRequirements);
+            }
+            LOGGER.log(Level.FINE, "A run-aware getCredentialByIdInItemGroup() was called with non-null run, using the default CredentialsProvider implementation. A possibly optimized override does exist for non-run-aware {0}.getCredentialByIdInItemGroup() and class authors might want to add one for this use-case.", getClass());
+        }
+
         return CredentialsMatchers.firstOrNull(
                 getCredentialsInItemGroup(type, itemGroup, authentication, domainRequirements, run),
                 CredentialsMatchers.withId(id)
@@ -1539,7 +1561,14 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
      * As {@link #getCredentialByIdInItem(String, Class, Item, Authentication, List)}, additionally identifying
      * the specific {@link Run} in whose context the lookup is being performed, if known - see
      * {@link #getCredentialsInItemGroup(Class, ItemGroup, Authentication, List, Run)} for why this matters.
-     * The default implementation filters {@link #getCredentialsInItem(Class, Item, Authentication, List, Run)}.
+     * The default implementation filters {@link #getCredentialsInItem(Class, Item, Authentication, List, Run)}.<br/>
+     *
+     * NOTE: If a provider overrides the non-Run-aware implementation of
+     * {@link #getCredentialByIdInItem(String, Class, Item, Authentication, List)}
+     * method and calls this one with {@code run==null}, that customized implementation
+     * will be used.<br/>
+     *
+     * If some fancier logic is needed, this method can be overridden altogether.
      *
      * @param <C>                the credentials type.
      * @param id                 the ID of the credential to find.
@@ -1559,6 +1588,21 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
                                                                @NonNull Authentication authentication,
                                                                @NonNull List<DomainRequirement> domainRequirements,
                                                                @CheckForNull Run<?, ?> run) {
+        // This default implementation generally bypasses existing five-argument
+        // (non run-aware) getCredentialByIdInItem overrides, which replaces
+        // direct ID lookup with full enumeration when run is not null. This loses
+        // optimized lookups such as ByIdTest.LazyProvider2 and can miss credentials
+        // available only through an ID override. Delegate to an existing ID-lookup
+        // override before falling back to the run-aware list.
+        // If some fancier logic is needed, this method can be overridden.
+        if (Util.isOverridden(CredentialsProvider.class, getClass(), "getCredentialByIdInItem", String.class, Class.class, Item.class, Authentication.class, List.class)) {
+            if (run == null) {
+                // Use the overridden implementation of non-run-aware getCredentialByIdInItem()
+                return getCredentialByIdInItem(id, type, item, authentication, domainRequirements);
+            }
+            LOGGER.log(Level.FINE, "A run-aware getCredentialByIdInItem() was called with non-null run, using the default CredentialsProvider implementation. A possibly optimized override does exist for non-run-aware {0}.getCredentialByIdInItem() and class authors might want to add one for this use-case.", getClass());
+        }
+
         return CredentialsMatchers.firstOrNull(
                 getCredentialsInItem(type, item, authentication, domainRequirements, run),
                 CredentialsMatchers.withId(id)
