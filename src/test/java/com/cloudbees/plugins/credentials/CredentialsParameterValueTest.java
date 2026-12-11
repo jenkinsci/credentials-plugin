@@ -5,6 +5,7 @@ import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.is;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import com.cloudbees.plugins.credentials.domains.Domain;
@@ -71,10 +72,7 @@ class CredentialsParameterValueTest {
 
         try (JenkinsRule.WebClient wc = j.createWebClient()) {
             HtmlPage page = wc.goTo(ValuePage.URL_NAME);
-            DomElement link = page.querySelector("a[href$='/credential/" + CREDENTIALS_ID + "']");
-            assertNotNull(link, "the credentials are not linked");
-            assertThat(link.asNormalizedText(), containsString("credential-description"));
-            assertNotNull(link.querySelector("svg"), "the credentials have no icon");
+            assertCredentialsShown(page);
         }
     }
 
@@ -91,11 +89,19 @@ class CredentialsParameterValueTest {
 
         try (JenkinsRule.WebClient wc = j.createWebClient()) {
             HtmlPage page = wc.getPage(build, "parameters");
-            DomElement link = page.querySelector("a[href$='/credential/" + CREDENTIALS_ID + "']");
-            assertNotNull(link, "the credentials are not linked");
-            assertThat(link.asNormalizedText(), containsString("credential-description"));
-            assertNotNull(link.querySelector("svg"), "the credentials have no icon");
+            assertCredentialsShown(page);
         }
+    }
+
+    /**
+     * The name of the credentials links to them, and their icon is shown next to the link rather than inside it.
+     */
+    private static void assertCredentialsShown(HtmlPage page) {
+        DomElement link = page.querySelector("a[href$='/credential/" + CREDENTIALS_ID + "']");
+        assertNotNull(link, "the credentials are not linked");
+        assertThat(link.asNormalizedText(), containsString("credential-description"));
+        assertNull(link.querySelector("svg"), "the icon is part of the link");
+        assertNotNull(link.getParentNode().querySelector("svg.icon-md"), "the credentials have no icon");
     }
 
     /**
