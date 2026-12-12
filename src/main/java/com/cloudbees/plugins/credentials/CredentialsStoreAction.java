@@ -67,6 +67,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.logging.Level;
 import java.util.logging.Logger;
+import java.util.regex.Pattern;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.Collections;
@@ -536,14 +537,36 @@ public abstract class CredentialsStoreAction
     }
 
     /**
-     * Checks that the id of the supplied credentials does not contain illegal characters.
+     * The characters allowed in the id of new credentials.
+     */
+    private static final Pattern VALID_ID = Pattern.compile("[a-zA-Z0-9_.-]+");
+
+    /**
+     * Checks that a credentials id is valid for new credentials.
      *
-     * @param credentials the credentials to check.
+     * @param id the id to check.
+     * @throws Failure if the id is missing or not valid.
      */
     @Restricted(NoExternalUse.class)
-    public static void checkCredentialsId(Credentials credentials) {
+    public static void checkId(@CheckForNull String id) throws Failure {
+        if (id == null || id.isEmpty()) {
+            throw new Failure(Messages.CredentialsStoreAction_IdRequired());
+        }
+        if (!VALID_ID.matcher(id).matches() || id.equals(".") || id.equals("..")) {
+            throw new Failure(Messages.CredentialsStoreAction_IdInvalid(id));
+        }
+    }
+
+    /**
+     * Checks that the id of the supplied credentials is valid for new credentials.
+     *
+     * @param credentials the credentials to check.
+     * @throws Failure if the id is missing or not valid.
+     */
+    @Restricted(NoExternalUse.class)
+    public static void checkCredentialsId(Credentials credentials) throws Failure {
         if (credentials instanceof IdCredentials) {
-            Jenkins.checkGoodName(((IdCredentials) credentials).getId());
+            checkId(((IdCredentials) credentials).getId());
         }
     }
 

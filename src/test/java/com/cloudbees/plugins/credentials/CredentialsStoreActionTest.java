@@ -387,6 +387,31 @@ class CredentialsStoreActionTest {
 
     @Test
     @Issue("JENKINS-75943")
+    void createCredentialsRejectsIdsWithCharactersTheFormWarnsAbout() throws Exception {
+        j.getInstance().setCrumbIssuer(null);
+        HttpURLConnection con = postCreateByForm(systemStore, null,
+                "{\"credentials\": " + usernamePasswordJson("has space", "form") + "}");
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_BAD_REQUEST));
+        con = postCreateByXml(systemStore, null, usernamePasswordXml("has space", "xml"));
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_BAD_REQUEST));
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("has space")), nullValue());
+    }
+
+    @Test
+    @Issue("JENKINS-75943")
+    void createCredentialsFromXmlWithoutIdIsRejected() throws Exception {
+        j.getInstance().setCrumbIssuer(null);
+        HttpURLConnection con = postCreateByXml(systemStore, null,
+                "<com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl>"
+                        + "<scope>GLOBAL</scope><username>bob</username><password>secret</password>"
+                        + "</com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl>");
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_BAD_REQUEST));
+        assertThat(systemStore.getCredentials(Domain.global()).isEmpty(), is(true));
+    }
+
+    @Test
+    @Issue("JENKINS-75943")
     void updateCredentialsFromXmlOnlyChecksChangedId() throws Exception {
         j.getInstance().setCrumbIssuer(null);
         systemStore.addCredentials(Domain.global(),

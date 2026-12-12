@@ -64,6 +64,9 @@ class BaseStandardCredentialsTest {
         assertDoCheckId(r, /* random UUID */IdCredentials.Helpers.fixEmptyId(null), r.jenkins, OK);
         assertDoCheckId(r, "blah-blah", r.jenkins, OK);
         assertDoCheckId(r, "definitely\nscary", r.jenkins, ERROR);
+        assertDoCheckId(r, "has space", r.jenkins, ERROR);
+        assertDoCheckId(r, ".", r.jenkins, ERROR);
+        assertDoCheckId(r, "..", r.jenkins, ERROR);
     }
 
     @Test
