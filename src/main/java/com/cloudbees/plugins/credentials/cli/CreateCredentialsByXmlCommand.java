@@ -26,8 +26,11 @@ package com.cloudbees.plugins.credentials.cli;
 import com.cloudbees.plugins.credentials.Credentials;
 import com.cloudbees.plugins.credentials.CredentialsProvider;
 import com.cloudbees.plugins.credentials.CredentialsStore;
+import com.cloudbees.plugins.credentials.CredentialsStoreAction;
 import com.cloudbees.plugins.credentials.domains.Domain;
+import hudson.AbortException;
 import hudson.Extension;
+import hudson.model.Failure;
 import hudson.model.Items;
 import org.kohsuke.args4j.Argument;
 
@@ -65,6 +68,11 @@ public class CreateCredentialsByXmlCommand extends BaseCredentialsCLICommand {
         }
 
         Credentials credentials = (Credentials) Items.XSTREAM.unmarshal(safeXmlStreamReader(stdin));
+        try {
+            CredentialsStoreAction.checkCredentialsId(credentials);
+        } catch (Failure f) {
+            throw new AbortException(f.getMessage());
+        }
         if (store.addCredentials(domain, credentials)) {
             return 0;
         }

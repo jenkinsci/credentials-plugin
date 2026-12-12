@@ -43,6 +43,7 @@ import java.util.List;
 import jenkins.model.Jenkins;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.jvnet.hudson.test.Issue;
 import org.jvnet.hudson.test.JenkinsRule;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 import org.xmlunit.matchers.CompareMatcher;
@@ -53,6 +54,7 @@ import static hudson.cli.CLICommandInvoker.Matcher.succeededSilently;
 import static org.hamcrest.MatcherAssert.assertThat;
 import static org.hamcrest.Matchers.allOf;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.empty;
 import static org.hamcrest.Matchers.hasItem;
 import static org.hamcrest.Matchers.hasProperty;
 import static org.hamcrest.Matchers.instanceOf;
@@ -365,6 +367,53 @@ class CLICommandsTest {
 
     }
 
+
+    @Test
+    @Issue("JENKINS-75943")
+    void createRejectsIllegalId() {
+        CLICommandInvoker invoker = new CLICommandInvoker(r, new CreateCredentialsByXmlCommand());
+        assertThat(invoker.withStdin(asStream(usernamePasswordXml("illegal?id", "created")))
+                .invokeWithArgs("system::system::jenkins", "_"), failedWith(5));
+        assertThat(store.getCredentials(Domain.global()), is(empty()));
+    }
+
+    @Test
+    @Issue("JENKINS-75943")
+    void updateOnlyChecksChangedId() throws Exception {
+        store.addCredentials(Domain.global(),
+                new UsernamePasswordCredentialsImpl(CredentialsScope.GLOBAL, "old?id", "pre saved", "bob", "secret"));
+
+        CLICommandInvoker invoker = new CLICommandInvoker(r, new UpdateCredentialsByXmlCommand());
+        assertThat(invoker.withStdin(asStream(usernamePasswordXml("old?id", "updated")))
+                .invokeWithArgs("system::system::jenkins", "_", "old?id"), succeededSilently());
+        assertThat(((UsernamePasswordCredentialsImpl) store.getCredentials(Domain.global()).get(0)).getDescription(),
+                is("updated"));
+
+        invoker = new CLICommandInvoker(r, new UpdateCredentialsByXmlCommand());
+        assertThat(invoker.withStdin(asStream(usernamePasswordXml("new?id", "renamed")))
+                .invokeWithArgs("system::system::jenkins", "_", "old?id"), failedWith(5));
+        assertThat(store.getCredentials(Domain.global()), hasItem(hasProperty("id", is("old?id"))));
+        assertThat(store.getCredentials(Domain.global()), not(hasItem(hasProperty("id", is("new?id")))));
+    }
+
+    @Test
+    @Issue("JENKINS-75943")
+    void importRejectsIllegalIdBeforeAddingAnything() {
+        CLICommandInvoker invoker = new CLICommandInvoker(r, new ImportCredentialsAsXmlCommand());
+        assertThat(invoker.withStdin(asStream("<list><com.cloudbees.plugins.credentials.domains.DomainCredentials>"
+                        + "<domain><specifications/></domain><credentials>"
+                        + usernamePasswordXml("valid-id", "first") + usernamePasswordXml("illegal?id", "second")
+                        + "</credentials></com.cloudbees.plugins.credentials.domains.DomainCredentials></list>"))
+                .invokeWithArgs("system::system::jenkins"), failedWith(5));
+        assertThat(store.getCredentials(Domain.global()), is(empty()));
+    }
+
+    private static String usernamePasswordXml(String id, String description) {
+        return "<com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl>"
+                + "<scope>GLOBAL</scope><id>" + id + "</id><description>" + description + "</description>"
+                + "<username>bob</username><password>secret</password>"
+                + "</com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl>";
+    }
 
     private static ByteArrayInputStream asStream(String text) {
         return new ByteArrayInputStream(text.getBytes(StandardCharsets.UTF_8));

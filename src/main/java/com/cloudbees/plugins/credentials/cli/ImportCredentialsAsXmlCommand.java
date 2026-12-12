@@ -3,8 +3,11 @@ package com.cloudbees.plugins.credentials.cli;
 import com.cloudbees.plugins.credentials.Credentials;
 import com.cloudbees.plugins.credentials.CredentialsProvider;
 import com.cloudbees.plugins.credentials.CredentialsStore;
+import com.cloudbees.plugins.credentials.CredentialsStoreAction;
 import com.cloudbees.plugins.credentials.domains.DomainCredentials;
+import hudson.AbortException;
 import hudson.Extension;
+import hudson.model.Failure;
 import hudson.model.Items;
 import org.kohsuke.args4j.Argument;
 
@@ -28,6 +31,15 @@ public class ImportCredentialsAsXmlCommand extends BaseCredentialsCLICommand {
         store.checkPermission(CredentialsProvider.CREATE);
         store.checkPermission(CredentialsProvider.MANAGE_DOMAINS);
         List<DomainCredentials> replacement = (List<DomainCredentials>) Items.XSTREAM.unmarshal(safeXmlStreamReader(stdin));
+        for (DomainCredentials domain : replacement) {
+            for (Credentials credentials : domain.getCredentials()) {
+                try {
+                    CredentialsStoreAction.checkCredentialsId(credentials);
+                } catch (Failure f) {
+                    throw new AbortException(f.getMessage());
+                }
+            }
+        }
         for (DomainCredentials domain : replacement) {
             for (Credentials credentials : domain.getCredentials()) {
                 store.addDomain(domain.getDomain(), credentials);

@@ -31,8 +31,11 @@ import org.xmlunit.matchers.CompareMatcher;
 
 import static com.cloudbees.plugins.credentials.XmlMatchers.isSimilarToIgnoringPrivateAttrs;
 import static org.hamcrest.MatcherAssert.assertThat;
+import static org.hamcrest.Matchers.emptyString;
+import static org.hamcrest.Matchers.hasProperty;
 import static org.hamcrest.Matchers.instanceOf;
 import static org.hamcrest.Matchers.is;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.notNullValue;
 import static org.hamcrest.Matchers.nullValue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -338,6 +341,142 @@ class CredentialsStoreActionTest {
         assertThat(data.getString("message"), notNullValue());
     }
 
+    @Test
+    @Issue("JENKINS-75943")
+    void createCredentialsFromFormRejectsIllegalId() throws Exception {
+        j.getInstance().setCrumbIssuer(null);
+        HttpURLConnection con = postCreateByForm(systemStore, null,
+                "{\"credentials\": {\"$class\": \"com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl\", "
+                        + "\"scope\": \"GLOBAL\", \"id\": \"valid.id\", \"description\": \"first\", "
+                        + "\"username\": \"bob\", \"password\": \"secret\"}}");
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_FOUND));
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("valid.id")), notNullValue());
+
+        con = postCreateByForm(systemStore, null,
+                "{\"credentials\": {\"$class\": \"com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl\", "
+                        + "\"scope\": \"GLOBAL\", \"id\": \"illegal?id\", \"description\": \"second\", "
+                        + "\"username\": \"bob\", \"password\": \"secret\"}}");
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_BAD_REQUEST));
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("illegal?id")), nullValue());
+
+        con = postCreateByForm(systemStore, null,
+                "{\"credentials\": {\"$class\": \"com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl\", "
+                        + "\"scope\": \"GLOBAL\", \"id\": \"illegal?id\", \"description\": \"third\", "
+                        + "\"username\": \"bob\", \"password\": \"secret\"}}", true);
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_OK));
+        JSONObject response = JSONObject.fromObject(readResponseBody(con));
+        assertThat(response.getString("status"), is("ok"));
+        JSONObject data = response.getJSONObject("data");
+        assertThat(data.getString("notificationType"), is("ERROR"));
+        assertThat(data.getString("message"), not(emptyString()));
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("illegal?id")), nullValue());
+    }
+
+    @Test
+    @Issue("JENKINS-75943")
+    void createCredentialsFromXmlRejectsIllegalId() throws Exception {
+        j.getInstance().setCrumbIssuer(null);
+        HttpURLConnection con = postCreateByXml(systemStore, null, usernamePasswordXml("illegal?id", "created"));
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_BAD_REQUEST));
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("illegal?id")), nullValue());
+    }
+
+    @Test
+    @Issue("JENKINS-75943")
+    void createCredentialsRejectsIdsWithCharactersTheFormWarnsAbout() throws Exception {
+        j.getInstance().setCrumbIssuer(null);
+        HttpURLConnection con = postCreateByForm(systemStore, null,
+                "{\"credentials\": " + usernamePasswordJson("has space", "form") + "}");
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_BAD_REQUEST));
+        con = postCreateByXml(systemStore, null, usernamePasswordXml("has space", "xml"));
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_BAD_REQUEST));
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("has space")), nullValue());
+    }
+
+    @Test
+    @Issue("JENKINS-75943")
+    void createCredentialsFromXmlWithoutIdIsRejected() throws Exception {
+        j.getInstance().setCrumbIssuer(null);
+        HttpURLConnection con = postCreateByXml(systemStore, null,
+                "<com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl>"
+                        + "<scope>GLOBAL</scope><username>bob</username><password>secret</password>"
+                        + "</com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl>");
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_BAD_REQUEST));
+        assertThat(systemStore.getCredentials(Domain.global()).isEmpty(), is(true));
+    }
+
+    @Test
+    @Issue("JENKINS-75943")
+    void updateCredentialsFromXmlOnlyChecksChangedId() throws Exception {
+        j.getInstance().setCrumbIssuer(null);
+        systemStore.addCredentials(Domain.global(),
+                new UsernamePasswordCredentialsImpl(CredentialsScope.GLOBAL, "old?id", "pre saved", "bob", "secret"));
+
+        HttpURLConnection con = postConfigDotXml(systemStore, null, "old?id", usernamePasswordXml("old?id", "updated"));
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_OK));
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("old?id")), hasProperty("description", is("updated")));
+
+        con = postConfigDotXml(systemStore, null, "old?id", usernamePasswordXml("new?id", "renamed"));
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_BAD_REQUEST));
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("new?id")), nullValue());
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("old?id")), notNullValue());
+    }
+
+    @Test
+    @Issue("JENKINS-75943")
+    void updateCredentialsFromFormOnlyChecksChangedId() throws Exception {
+        j.getInstance().setCrumbIssuer(null);
+        systemStore.addCredentials(Domain.global(),
+                new UsernamePasswordCredentialsImpl(CredentialsScope.GLOBAL, "old?id", "pre saved", "bob", "secret"));
+
+        HttpURLConnection con = postUpdateByForm(systemStore, "old?id", usernamePasswordJson("old?id", "updated"));
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_FOUND));
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("old?id")), hasProperty("description", is("updated")));
+
+        con = postUpdateByForm(systemStore, "old?id", usernamePasswordJson("new?id", "renamed"));
+        assertThat(con.getResponseCode(), is(HttpServletResponse.SC_BAD_REQUEST));
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("new?id")), nullValue());
+        assertThat(CredentialsMatchers.firstOrNull(systemStore.getCredentials(Domain.global()),
+                CredentialsMatchers.withId("old?id")), notNullValue());
+    }
+
+    private static String usernamePasswordXml(String id, String description) {
+        return "<com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl>"
+                + "<scope>GLOBAL</scope><id>" + id + "</id><description>" + description + "</description>"
+                + "<username>bob</username><password>secret</password>"
+                + "</com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl>";
+    }
+
+    private static String usernamePasswordJson(String id, String description) {
+        return "{\"$class\": \"com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl\", "
+                + "\"scope\": \"GLOBAL\", \"id\": \"" + id + "\", \"description\": \"" + description + "\", "
+                + "\"username\": \"bob\", \"password\": \"secret\"}";
+    }
+
+    private HttpURLConnection postUpdateByForm(CredentialsStore store, String credentialsId, String json)
+            throws IOException {
+        HttpURLConnection con = (HttpURLConnection) new URL(j.getURL(),
+                "credentials/store/" + store.getStoreAction().getUrlName() + "/domain/_/credential/"
+                        + Util.rawEncode(credentialsId) + "/updateSubmit").openConnection();
+        con.setRequestMethod("POST");
+        con.setInstanceFollowRedirects(false);
+        con.setRequestProperty("Content-Type", "application/x-www-form-urlencoded;charset=utf-8");
+        con.setDoOutput(true);
+        con.getOutputStream()
+                .write(("json=" + URLEncoder.encode(json, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8));
+        return con;
+    }
+
     private static String readResponseBody(HttpURLConnection con) throws IOException {
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         byte[] buf = new byte[4096];
@@ -348,6 +487,29 @@ class CredentialsStoreActionTest {
             }
         }
         return new String(baos.toByteArray(), StandardCharsets.UTF_8);
+    }
+
+    private HttpURLConnection postCreateByForm(CredentialsStore store, String domainName, String json)
+            throws IOException {
+        return postCreateByForm(store, domainName, json, false);
+    }
+
+    private HttpURLConnection postCreateByForm(CredentialsStore store, String domainName, String json,
+            boolean acceptJson) throws IOException {
+        HttpURLConnection con = (HttpURLConnection) new URL(j.getURL(),
+                "credentials/store/" + store.getStoreAction().getUrlName() + "/domain/" + Util
+                        .rawEncode(StringUtils.defaultIfBlank(domainName, "_")) + "/createCredentials")
+                .openConnection();
+        con.setRequestMethod("POST");
+        con.setInstanceFollowRedirects(false);
+        con.setRequestProperty("Content-Type", "application/x-www-form-urlencoded;charset=utf-8");
+        if (acceptJson) {
+            con.setRequestProperty("Accept", "application/json");
+        }
+        con.setDoOutput(true);
+        con.getOutputStream()
+                .write(("json=" + URLEncoder.encode(json, StandardCharsets.UTF_8)).getBytes(StandardCharsets.UTF_8));
+        return con;
     }
 
     private HttpURLConnection postCreateByXml(CredentialsStore store, String xml)
