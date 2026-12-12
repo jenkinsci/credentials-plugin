@@ -540,10 +540,27 @@ public abstract class CredentialsStoreAction
      *
      * @param credentials the credentials to check.
      */
-    static void checkCredentialsId(Credentials credentials) {
+    @Restricted(NoExternalUse.class)
+    public static void checkCredentialsId(Credentials credentials) {
         if (credentials instanceof IdCredentials) {
             Jenkins.checkGoodName(((IdCredentials) credentials).getId());
         }
+    }
+
+    /**
+     * Checks the id of updated credentials, but only if the id is being changed, so credentials saved
+     * before ids were checked can still be updated.
+     *
+     * @param existing    the credentials being replaced.
+     * @param replacement the replacement credentials.
+     */
+    @Restricted(NoExternalUse.class)
+    public static void checkCredentialsId(Credentials existing, Credentials replacement) {
+        if (existing instanceof IdCredentials && replacement instanceof IdCredentials
+                && ((IdCredentials) existing).getId().equals(((IdCredentials) replacement).getId())) {
+            return;
+        }
+        checkCredentialsId(replacement);
     }
 
     /**
@@ -777,6 +794,7 @@ public abstract class CredentialsStoreAction
 
                 Credentials credentials = (Credentials)
                         Items.XSTREAM.unmarshal(XStream2.getDefaultDriver().createReader(new StringReader(out.toString())));
+                checkCredentialsId(credentials);
                 if (getStore().addCredentials(domain, credentials)) {
                     return HttpResponses.ok();
                 } else {
@@ -1442,6 +1460,16 @@ public abstract class CredentialsStoreAction
             try {
                 JSONObject data = req.getSubmittedForm();
                 Credentials credentials = Descriptor.bindJSON(req, Credentials.class, data);
+                try {
+                    checkCredentialsId(this.credentials, credentials);
+                } catch (Failure f) {
+                    if (jsonResponse) {
+                        return HttpResponses.okJSON(new JSONObject()
+                                .element("message", f.getMessage())
+                                .element("notificationType", "ERROR"));
+                    }
+                    throw f;
+                }
                 if (!getStore().updateCredentials(this.domain.domain, this.credentials, credentials)) {
                     if (jsonResponse) {
                         return HttpResponses.okJSON(new JSONObject()
@@ -1547,6 +1575,7 @@ public abstract class CredentialsStoreAction
 
             Credentials credentials = (Credentials)
                     Items.XSTREAM.unmarshal(XStream2.getDefaultDriver().createReader(new StringReader(out.toString())));
+            checkCredentialsId(this.credentials, credentials);
             getStore().updateCredentials(domain.getDomain(), this.credentials, credentials);
         }
 
