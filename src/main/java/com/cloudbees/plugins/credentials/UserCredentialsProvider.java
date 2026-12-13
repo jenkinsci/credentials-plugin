@@ -762,6 +762,9 @@ public class UserCredentialsProvider extends CredentialsProvider {
         @Override
         public String getRelativeLinkToContext() {
             StaplerRequest2 request = Stapler.getCurrentRequest2();
+            if (request == null) {
+                return null;
+            }
             return URI.create(request.getContextPath() + "/" + user.getUrl() + "/").normalize().toString() ;
         }
 
