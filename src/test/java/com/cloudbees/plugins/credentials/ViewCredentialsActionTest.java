@@ -15,12 +15,15 @@ import com.cloudbees.plugins.credentials.domains.Domain;
 import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
 import hudson.ExtensionList;
 import hudson.model.FreeStyleProject;
+import hudson.model.User;
 import hudson.security.ACL;
+import hudson.security.ACLContext;
 import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Random;
+import jenkins.model.Jenkins;
 import org.htmlunit.WebResponse;
 import org.htmlunit.html.DomNode;
 import org.htmlunit.html.DomNodeList;
@@ -31,6 +34,7 @@ import org.htmlunit.html.HtmlPage;
 import org.htmlunit.html.HtmlRadioButtonInput;
 import org.junit.jupiter.api.Test;
 import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.MockAuthorizationStrategy;
 import org.jvnet.hudson.test.MockFolder;
 import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
 
@@ -180,6 +184,24 @@ class ViewCredentialsActionTest {
             "getIconFileName() should return null when action is not visible");
     }
     
+    @Test
+    void isVisibleShouldReturnFalseForOtherUsers(JenkinsRule j) {
+        j.jenkins.setSecurityRealm(j.createDummySecurityRealm());
+        j.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(Jenkins.ADMINISTER).everywhere().to("alice"));
+        User alice = User.getById("alice", true);
+        User bob = User.getById("bob", true);
+
+        try (ACLContext ignored = ACL.as(alice)) {
+            assertTrue(new ViewCredentialsAction(alice).isVisible(),
+                "ViewCredentialsAction.isVisible() should return true for the current user");
+            assertFalse(new ViewCredentialsAction(bob).isVisible(),
+                "ViewCredentialsAction.isVisible() should return false for other users, even for administrators");
+            assertNull(new ViewCredentialsAction(bob).getIconFileName(),
+                "getIconFileName() should return null when action is not visible");
+        }
+    }
+
     @Test
     void createUsernamePasswordCredentials(JenkinsRule r) throws Exception {
         createUsernamePasswordCredentials(r, false);

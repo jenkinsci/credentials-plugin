@@ -228,8 +228,11 @@ public class ViewCredentialsAction implements Action, IconSpec, AccessControlled
         }
 
         for (CredentialsProvider p : CredentialsProvider.enabled(context)) {
-            if (p.hasCredentialsDescriptors() && p.getStore(context) != null) {
-                // at least one provider must have descriptors AND a store for this context
+            if (!p.hasCredentialsDescriptors()) {
+                continue;
+            }
+            CredentialsStore store = p.getStore(context);
+            if (store != null && store.hasPermission(CredentialsProvider.VIEW)) {
                 return true;
             }
         }
