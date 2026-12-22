@@ -41,6 +41,7 @@ import hudson.model.ModelObject;
 import hudson.model.User;
 import hudson.model.UserProperty;
 import hudson.model.UserPropertyDescriptor;
+import hudson.model.userproperty.UserPropertyCategory;
 import hudson.security.ACL;
 import hudson.security.ACLContext;
 import hudson.security.AccessDeniedException3;
@@ -505,6 +506,15 @@ public class UserCredentialsProvider extends CredentialsProvider {
             @Override
             public String getDisplayName() {
                 return Messages.UserCredentialsProvider_DisplayName();
+            }
+
+            /**
+             * {@inheritDoc}
+             */
+            @NonNull
+            @Override
+            public UserPropertyCategory getUserPropertyCategory() {
+                return UserPropertyCategory.get(UserPropertyCategory.Invisible.class);
             }
 
             /**
