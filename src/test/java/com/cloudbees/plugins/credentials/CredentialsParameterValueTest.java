@@ -58,6 +58,10 @@ class CredentialsParameterValueTest {
         assertThat(value.iconClassName(build), is(credentials.getDescriptor().getIconClassName()));
         // the link is made relative to the current request, so what it is does not matter here
         assertDoesNotThrow(() -> value.url(build));
+
+        hudson.model.User user = hudson.model.User.getById("alice", true);
+        CredentialsStore userStore = CredentialsProvider.lookupStores(user).iterator().next();
+        assertDoesNotThrow(userStore::getRelativeLinkToContext);
     }
 
     /**
