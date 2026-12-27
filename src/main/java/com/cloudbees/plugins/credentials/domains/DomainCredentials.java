@@ -156,9 +156,7 @@ public class DomainCredentials {
      */
     public static Map<Domain, List<Credentials>> migrateListToMap(@CheckForNull Map<Domain, List<Credentials>> map,
                                                                   @CheckForNull List<Credentials> list) {
-        if (map == null) {
-            map = new CopyOnWriteMap.Hash<>();
-        }
+        map = toCopyOnWriteMap(map);
         if (!map.containsKey(Domain.global())) {
             if (list == null) {
                 map.put(Domain.global(), new CopyOnWriteArrayList<>());
