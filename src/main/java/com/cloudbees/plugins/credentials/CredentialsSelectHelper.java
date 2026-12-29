@@ -646,7 +646,7 @@ public class CredentialsSelectHelper extends Descriptor<CredentialsSelectHelper>
             JSONObject data = req.getSubmittedForm();
             String domainName = data.getString("domain");
             CredentialsStoreAction.DomainWrapper wrapper = getWrappers().get(domainName);
-            if (!store.getDomains().contains(wrapper.getDomain())) {
+            if (wrapper == null || !store.getDomains().contains(wrapper.getDomain())) {
                 hudson.util.HttpResponses.status(400).generateResponse(req, rsp, null);
                 return new JSONObject()
                         .element("message", "Store does not have selected domain")

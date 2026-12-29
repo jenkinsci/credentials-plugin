@@ -293,6 +293,24 @@ public class CredentialsSelectHelperTest {
         });
     }
 
+    @Test
+    void doAddCredentialsWithUnknownDomainReturnsError() throws Exception {
+        CredentialsStore store = CredentialsProvider.lookupStores(j.jenkins).iterator().next();
+        CredentialsSelectHelper.WrappedCredentialsStore wrapped =
+                new CredentialsSelectHelper.WrappedCredentialsStore(
+                        new CredentialsSelectHelper.SystemContextResolver(), store.getProvider(), "jenkins", store);
+
+        org.kohsuke.stapler.StaplerRequest2 req = org.mockito.Mockito.mock(org.kohsuke.stapler.StaplerRequest2.class);
+        org.kohsuke.stapler.StaplerResponse2 rsp = org.mockito.Mockito.mock(org.kohsuke.stapler.StaplerResponse2.class);
+        net.sf.json.JSONObject form = new net.sf.json.JSONObject().element("domain", "nonexistent");
+        org.mockito.Mockito.when(req.getSubmittedForm()).thenReturn(form);
+
+        net.sf.json.JSONObject result = wrapped.doAddCredentials(req, rsp);
+        org.mockito.Mockito.verify(rsp).setStatus(400);
+        assertThat(result.getString("notificationType"), Matchers.is("ERROR"));
+        assertThat(result.getString("message"), Matchers.is("Store does not have selected domain"));
+    }
+
     @TestExtension
     public static class CredentialsSelectionAction implements UnprotectedRootAction {
         @Override
