@@ -77,16 +77,10 @@ window.credentials.refreshAll = function () {
         h();
     });
 };
-window.credentials.showNextPage = function (form) {
-    const url = new URL(form.action);
-    url.searchParams.set("kind", form.querySelector("input[name='kind']:checked").value);
-    window.dialog.nextPage(url.toString());
-};
 
 window.credentials.submitDialog = function (form) {
     const dialog = form.closest(".jenkins-dialog");
     const refill = form.querySelector("#credentials-dialog-refill");
-    const errorMessage = refill ? "Credentials creation failed" : "Operation failed";
 
     const json = document.createElement("input");
     json.type = "hidden";
@@ -114,8 +108,6 @@ window.credentials.submitDialog = function (form) {
             if (result.data.redirectUrl) {
                 // Resolve relative redirectUrl against the form action URL
                 window.location.href = new URL(result.data.redirectUrl, formAction).toString();
-            } else if (window.credentials._pendingRedirect) {
-                window.location.href = window.credentials._pendingRedirect;
             } else if (refill?.dataset.refill === "true") {
                 // when used in `c:select` we don't want a page reload but to instead refill existing select boxes
                 window.credentials.refreshAll();
@@ -124,44 +116,35 @@ window.credentials.submitDialog = function (form) {
             }
         })
         .catch((e) => {
-            console.error(errorMessage, e);
-            window.notificationBar.show(errorMessage, window.notificationBar["ERROR"]);
+            console.error("Operation failed", e);
+            window.notificationBar.show("Operation failed", window.notificationBar["ERROR"]);
         })
-        .finally(() => {
-            window.credentials._pendingRedirect = null;
-            form.remove();
-        });
+        .finally(() => form.remove());
 };
 
 // Use event delegation for all credentials dialog triggers so that dynamically
 // created elements (e.g. dropdown menu items) are handled correctly
 //
 // Added once only: an AJAX-injected form fragment runs this adjunct again, and a
-// second listener turns one click into two dialogs -- the extra one blank, since
-// both of them fill the first dialog in the page.
+// second listener turns one click into two dialogs.
 if (!window.credentials._clickDelegationInstalled) {
     window.credentials._clickDelegationInstalled = true;
     document.addEventListener("click", function (event) {
         const trigger = event.target.closest("[data-type^='credentials-']");
-        if (!trigger) {
-            return;
-        }
-        const type = trigger.dataset.type;
-        if (type === "credentials-add-store-item") {
-            window.credentials.add(trigger.dataset.url);
-        } else if (type === "credentials-move" || type === "credentials-update"
-                || type === "credentials-new-domain" || type === "credentials-configure-domain") {
-            window.credentials._pendingRedirect = trigger.dataset.redirect || null;
+        if (trigger) {
             window.credentials.add(trigger.dataset.url);
         }
     });
     document.addEventListener("submit", function (event) {
-        if (event.target.id === "credentials-dialog-type-form") {
+        const form = event.target;
+        if (form.id === "credentials-dialog-type-form") {
             event.preventDefault();
-            window.credentials.showNextPage(event.target);
-        } else if (event.target.id === "credentials-dialog-form") {
+            const url = new URL(form.action);
+            url.searchParams.set("kind", form.querySelector("input[name='kind']:checked").value);
+            window.dialog.nextPage(url.toString());
+        } else if (form.id === "credentials-dialog-form") {
             event.preventDefault();
-            window.credentials.submitDialog(event.target);
+            window.credentials.submitDialog(form);
         }
     });
 }
