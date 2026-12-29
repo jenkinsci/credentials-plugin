@@ -24,9 +24,11 @@
 package com.cloudbees.plugins.credentials;
 
 import com.cloudbees.plugins.credentials.common.IdCredentials;
+import com.cloudbees.plugins.credentials.domains.Domain;
 import com.cloudbees.plugins.credentials.impl.DummyCredentials;
 import com.cloudbees.plugins.credentials.impl.DummyIdCredentials;
 import edu.umd.cs.findbugs.annotations.NonNull;
+import hudson.BulkChange;
 import hudson.Launcher;
 import hudson.model.AbstractBuild;
 import hudson.model.AbstractProject;
@@ -36,12 +38,25 @@ import hudson.model.FreeStyleProject;
 import hudson.model.Item;
 import hudson.model.Result;
 import hudson.model.User;
+import hudson.security.ACL;
+import hudson.security.ACLContext;
 import hudson.tasks.BuildStepDescriptor;
 import hudson.tasks.Builder;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import jenkins.security.QueueItemAuthenticatorConfiguration;
 import org.acegisecurity.Authentication;
 import org.apache.commons.io.FileUtils;
@@ -188,6 +203,112 @@ class SystemCredentialsProviderTest {
         QueueItemAuthenticatorConfiguration.get().getAuthenticators().clear();
         QueueItemAuthenticatorConfiguration.get().getAuthenticators().add(authenticator);
         r.assertBuildStatus(Result.FAILURE, prj.scheduleBuild2(0).get());
+    }
+
+    @Test
+    void concurrentLookupAndMutationInCustomDomain(JenkinsRule r) throws Exception {
+        CredentialsStore store = CredentialsProvider.lookupStores(r.jenkins).iterator().next();
+        Domain customDomain = new Domain("custom", "Custom domain for concurrency test", Collections.emptyList());
+        assertTrue(store.addDomain(customDomain, Collections.emptyList()));
+
+        try (BulkChange bc = new BulkChange(SystemCredentialsProvider.getInstance())) {
+            for (int i = 0; i < 50; i++) {
+                store.addCredentials(customDomain,
+                        new DummyIdCredentials("seed-" + i, CredentialsScope.GLOBAL, "user", "pass", "seed " + i));
+            }
+            bc.commit();
+        }
+
+        int readerCount = 4;
+        ExecutorService executor = Executors.newFixedThreadPool(readerCount + 1);
+        CountDownLatch ready = new CountDownLatch(readerCount + 1);
+        CountDownLatch start = new CountDownLatch(1);
+        AtomicBoolean writerDone = new AtomicBoolean(false);
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        try {
+            List<Future<?>> futures = new ArrayList<>();
+            for (int i = 0; i < readerCount; i++) {
+                futures.add(executor.submit(() -> {
+                    ready.countDown();
+                    try {
+                        start.await(10, TimeUnit.SECONDS);
+                        while (!writerDone.get() && failure.get() == null) {
+                            CredentialsProvider.lookupCredentialsInItemGroup(
+                                    DummyIdCredentials.class, r.jenkins, ACL.SYSTEM2, Collections.emptyList());
+                        }
+                    } catch (Throwable t) {
+                        failure.compareAndSet(null, t);
+                    }
+                }));
+            }
+
+            futures.add(executor.submit(() -> {
+                ready.countDown();
+                try (ACLContext ignored = ACL.as2(ACL.SYSTEM2);
+                     BulkChange bc = new BulkChange(SystemCredentialsProvider.getInstance())) {
+                    start.await(10, TimeUnit.SECONDS);
+                    for (int i = 0; i < 500 && failure.get() == null; i++) {
+                        DummyIdCredentials cred = new DummyIdCredentials(
+                                "mut-" + i, CredentialsScope.GLOBAL, "user", "pass", "mut " + i);
+                        store.addCredentials(customDomain, cred);
+                        store.removeCredentials(customDomain, cred);
+                    }
+                    bc.commit();
+                } catch (Throwable t) {
+                    failure.compareAndSet(null, t);
+                } finally {
+                    writerDone.set(true);
+                }
+            }));
+
+            assertTrue(ready.await(10, TimeUnit.SECONDS), "All worker threads should be ready");
+            start.countDown();
+
+            for (Future<?> future : futures) {
+                future.get(30, TimeUnit.SECONDS);
+            }
+        } finally {
+            executor.shutdownNow();
+            assertTrue(executor.awaitTermination(10, TimeUnit.SECONDS), "Executor should terminate cleanly");
+        }
+
+        if (failure.get() != null) {
+            throw new AssertionError("Concurrent credential lookup/mutation failed", failure.get());
+        }
+    }
+
+    @Test
+    void loadNormalizesLegacyArrayListDomains(JenkinsRule r) throws Exception {
+        SystemCredentialsProvider p = SystemCredentialsProvider.getInstance();
+        CredentialsStore store = CredentialsProvider.lookupStores(r.jenkins).iterator().next();
+        Domain customDomain = new Domain("legacy", "Legacy domain", Collections.emptyList());
+        DummyIdCredentials cred = new DummyIdCredentials("legacy-cred", CredentialsScope.GLOBAL, "user", "secret", "desc");
+        assertTrue(store.addDomain(customDomain, Collections.singletonList(cred)));
+
+        // Simulate a legacy credentials.xml where addDomain() previously serialized the domain list as <list> (ArrayList)
+        File file = SystemCredentialsProvider.getConfigFile().getFile();
+        String xml = FileUtils.readFileToString(file, StandardCharsets.UTF_8);
+        String legacyXml = xml.replace("<java.util.concurrent.CopyOnWriteArrayList>", "<list>")
+                .replace("</java.util.concurrent.CopyOnWriteArrayList>", "</list>");
+        FileUtils.writeStringToFile(file, legacyXml, StandardCharsets.UTF_8);
+
+        p.load();
+
+        List<Credentials> loadedList = p.getDomainCredentialsMap().get(customDomain);
+        assertNotNull(loadedList);
+        assertInstanceOf(CopyOnWriteArrayList.class, loadedList);
+        assertEquals(1, loadedList.size());
+        assertEquals("legacy-cred", ((IdCredentials) loadedList.get(0)).getId());
+
+        // Verify XStream round-trip save & reload preserves the credential and secret
+        p.save();
+        p.load();
+        List<DummyIdCredentials> found = CredentialsProvider.lookupCredentialsInItemGroup(
+                DummyIdCredentials.class, r.jenkins, ACL.SYSTEM2, Collections.emptyList());
+        assertEquals(1, found.size());
+        assertEquals("legacy-cred", found.get(0).getId());
+        assertEquals("secret", found.get(0).getPassword().getPlainText());
     }
 
     public static class HasCredentialBuilder extends Builder {

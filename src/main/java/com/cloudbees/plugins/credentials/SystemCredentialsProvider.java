@@ -252,7 +252,7 @@ public class SystemCredentialsProvider extends AbstractDescribableImpl<SystemCre
             }
             return modified;
         } else {
-            domainCredentialsMap.put(domain, new ArrayList<>(credentials));
+            domainCredentialsMap.put(domain, new CopyOnWriteArrayList<>(credentials));
             checkedSave(CredentialsProvider.MANAGE_DOMAINS);
             return true;
         }

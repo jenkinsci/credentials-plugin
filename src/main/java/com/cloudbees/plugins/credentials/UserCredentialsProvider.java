@@ -55,6 +55,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
 import java.util.stream.Collectors;
@@ -212,6 +213,7 @@ public class UserCredentialsProvider extends CredentialsProvider {
             if (domainCredentialsMap == null) {
                 return new UserCredentialsProperty(credentials);
             }
+            domainCredentialsMap = DomainCredentials.toCopyOnWriteMap(domainCredentialsMap);
             return this;
         }
 
@@ -300,7 +302,7 @@ public class UserCredentialsProvider extends CredentialsProvider {
                 }
                 return modified;
             } else {
-                domainCredentialsMap.put(domain, new ArrayList<>(credentials));
+                domainCredentialsMap.put(domain, new CopyOnWriteArrayList<>(credentials));
                 save();
                 return true;
             }
