@@ -265,12 +265,20 @@ public class ViewCredentialsAction implements Action, IconSpec, AccessControlled
     public List<TableEntry> getTableEntries() {
         List<TableEntry> result = new ArrayList<>();
         Set<String> ids = new HashSet<>();
+        CredentialsApprovalConfiguration.LookupContext approvalCtx = context instanceof Item
+                ? CredentialsApprovalConfiguration.LookupContext.forContext(context)
+                : CredentialsApprovalConfiguration.LookupContext.NO_RESTRICTIONS;
+        boolean checkApproval = approvalCtx.hasRestrictions();
         for (CredentialsStore p : CredentialsProvider.lookupStores(context)) {
             if (p.hasPermission(CredentialsProvider.VIEW)) {
+                CredentialsProvider provider = p.getProvider();
                 for (Domain domain : p.getDomains()) {
                     for (Credentials c : p.getCredentials(domain)) {
                         CredentialsScope scope = c.getScope();
                         if (scope != null && !scope.isVisible(context)) {
+                            continue;
+                        }
+                        if (checkApproval && provider != null && !approvalCtx.isAllowed(provider, c, false)) {
                             continue;
                         }
                         boolean masked;

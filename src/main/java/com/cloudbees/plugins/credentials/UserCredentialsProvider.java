@@ -313,8 +313,9 @@ public class UserCredentialsProvider extends CredentialsProvider {
             checkPermission(CredentialsProvider.MANAGE_DOMAINS);
             Map<Domain, List<Credentials>> domainCredentialsMap = getDomainCredentialsMap();
             if (domainCredentialsMap.containsKey(domain)) {
-                domainCredentialsMap.remove(domain);
+                List<Credentials> removed = domainCredentialsMap.remove(domain);
                 save();
+                CredentialsApprovalConfiguration.onCredentialsRemoved(UserCredentialsProvider.class.getName(), removed);
                 return true;
             }
             return false;
@@ -383,6 +384,7 @@ public class UserCredentialsProvider extends CredentialsProvider {
                 }
                 list.remove(credentials);
                 save();
+                CredentialsApprovalConfiguration.onCredentialRemoved(UserCredentialsProvider.class.getName(), credentials);
                 return true;
             }
             return false;

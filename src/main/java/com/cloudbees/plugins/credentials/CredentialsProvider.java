@@ -381,11 +381,17 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
         }
         List<C> result = new ArrayList<>();
         Set<String> ids = new HashSet<>();
+        CredentialsApprovalConfiguration.LookupContext approvalCtx =
+                CredentialsApprovalConfiguration.LookupContext.forContext(itemGroup);
+        boolean checkApproval = approvalCtx.hasRestrictions();
         for (CredentialsProvider provider : all()) {
             if (provider.isEnabled(itemGroup) && provider.isApplicable(type)) {
                 LOGGER.fine(() -> "checking " + provider + " for " + type);
                 try {
                     for (C c : provider.getCredentialsInItemGroup(type, itemGroup, authentication, domainRequirements)) {
+                        if (checkApproval && !approvalCtx.isAllowed(provider, c, false)) {
+                            continue;
+                        }
                         if (!(c instanceof IdCredentials) || ids.add(((IdCredentials) c).getId())) {
                             // if IdCredentials, only add if we haven't added already
                             // if not IdCredentials, always add
@@ -451,11 +457,17 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
         }
         ListBoxModel result = new ListBoxModel();
         Set<String> ids = new HashSet<>();
+        CredentialsApprovalConfiguration.LookupContext approvalCtx =
+                CredentialsApprovalConfiguration.LookupContext.forContext(itemGroup);
+        boolean checkApproval = approvalCtx.hasRestrictions();
         for (CredentialsProvider provider : all()) {
             if (provider.isEnabled(itemGroup) && provider.isApplicable(type)) {
+                CredentialsMatcher effectiveMatcher = checkApproval
+                        ? approvalMatcherFor(approvalCtx, provider, matcher)
+                        : matcher;
                 try {
                     for (ListBoxModel.Option option : provider.getCredentialIdsInItemGroup(
-                            type, itemGroup, authentication, domainRequirements, matcher)
+                            type, itemGroup, authentication, domainRequirements, effectiveMatcher)
                             ) {
                         if (ids.add(option.value)) {
                             result.add(option);
@@ -557,11 +569,17 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
         }
         List<C> result = new ArrayList<>();
         Set<String> ids = new HashSet<>();
+        CredentialsApprovalConfiguration.LookupContext approvalCtx =
+                CredentialsApprovalConfiguration.LookupContext.forContext(item);
+        boolean checkApproval = approvalCtx.hasRestrictions();
         for (CredentialsProvider provider : all()) {
             if (provider.isEnabled(item) && provider.isApplicable(type)) {
                 LOGGER.fine(() -> "checking " + provider + " for " + type);
                 try {
                     for (C c: provider.getCredentialsInItem(type, item, authentication, domainRequirements)) {
+                        if (checkApproval && !approvalCtx.isAllowed(provider, c, false)) {
+                            continue;
+                        }
                         if (!(c instanceof IdCredentials) || ids.add(((IdCredentials) c).getId())) {
                             // if IdCredentials, only add if we haven't added already
                             // if not IdCredentials, always add
@@ -632,11 +650,18 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
         }
         ListBoxModel result = new ListBoxModel();
         Set<String> ids = new HashSet<>();
+        CredentialsMatcher baseMatcher = matcher == null ? CredentialsMatchers.always() : matcher;
+        CredentialsApprovalConfiguration.LookupContext approvalCtx =
+                CredentialsApprovalConfiguration.LookupContext.forContext(item);
+        boolean checkApproval = approvalCtx.hasRestrictions();
         for (CredentialsProvider provider : all()) {
             if (provider.isEnabled(item) && provider.isApplicable(type)) {
+                CredentialsMatcher effectiveMatcher = checkApproval
+                        ? approvalMatcherFor(approvalCtx, provider, baseMatcher)
+                        : baseMatcher;
                 try {
                     for (ListBoxModel.Option option : provider.getCredentialIdsInItem(
-                            type, item, authentication, domainRequirements, matcher == null ? CredentialsMatchers.always() : matcher)
+                            type, item, authentication, domainRequirements, effectiveMatcher)
                             ) {
                         if (ids.add(option.value)) {
                             result.add(option);
@@ -727,6 +752,13 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
                         }
                         next = p.getStore(current);
                         if (next != null) {
+                            if (context instanceof Item && next.getContext() != context) {
+                                CredentialsApprovalConfiguration.LookupContext approvalCtx =
+                                        CredentialsApprovalConfiguration.LookupContext.forContext(context);
+                                if (approvalCtx.hasRestrictions()) {
+                                    next = new ApprovalFilteringCredentialsStore(next, p, approvalCtx);
+                                }
+                            }
                             return true;
                         }
                     }
@@ -836,6 +868,157 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
         return clazz.cast(bestTaker.snapshot(credential));
     }
 
+    @NonNull
+    private static CredentialsMatcher approvalMatcherFor(
+            @NonNull CredentialsApprovalConfiguration.LookupContext approvalCtx,
+            @NonNull CredentialsProvider provider,
+            @CheckForNull CredentialsMatcher matcher) {
+        CredentialsMatcher approvalMatcher = c -> approvalCtx.isAllowed(provider, c, false);
+        return matcher == null ? approvalMatcher : CredentialsMatchers.allOf(matcher, approvalMatcher);
+    }
+
+    /**
+     * Delegating {@link CredentialsStore} wrapper returned by {@link #lookupStores(ModelObject)}
+     * for inherited parent stores in an {@link Item} context when credential restrictions exist.
+     */
+    private static final class ApprovalFilteringCredentialsStore extends CredentialsStore {
+
+        private final CredentialsStore delegate;
+        private final CredentialsProvider provider;
+        private final CredentialsApprovalConfiguration.LookupContext approvalCtx;
+
+        ApprovalFilteringCredentialsStore(@NonNull CredentialsStore delegate,
+                                          @NonNull CredentialsProvider provider,
+                                          @NonNull CredentialsApprovalConfiguration.LookupContext approvalCtx) {
+            super(provider.getClass());
+            this.delegate = delegate;
+            this.provider = provider;
+            this.approvalCtx = approvalCtx;
+        }
+
+        @NonNull
+        @Override
+        public ModelObject getContext() {
+            return delegate.getContext();
+        }
+
+        @Override
+        public boolean hasPermission2(@NonNull Authentication a, @NonNull Permission permission) {
+            return delegate.hasPermission2(a, permission);
+        }
+
+        @NonNull
+        @Override
+        public ACL getACL() {
+            return delegate.getACL();
+        }
+
+        @NonNull
+        @Override
+        public List<com.cloudbees.plugins.credentials.domains.Domain> getDomains() {
+            return delegate.getDomains();
+        }
+
+        @CheckForNull
+        @Override
+        public com.cloudbees.plugins.credentials.domains.Domain getDomainByName(@CheckForNull String name) {
+            return delegate.getDomainByName(name);
+        }
+
+        @NonNull
+        @Override
+        public List<Credentials> getCredentials(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain) {
+            List<Credentials> raw = delegate.getCredentials(domain);
+            if (raw.isEmpty()) {
+                return raw;
+            }
+            List<Credentials> filtered = new ArrayList<>(raw.size());
+            for (Credentials c : raw) {
+                if (approvalCtx.isAllowed(provider, c, false)) {
+                    filtered.add(c);
+                }
+            }
+            return Collections.unmodifiableList(filtered);
+        }
+
+        @Override
+        public boolean addDomain(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain,
+                                 List<Credentials> credentials) throws IOException {
+            return delegate.addDomain(domain, credentials);
+        }
+
+        @Override
+        public boolean removeDomain(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain)
+                throws IOException {
+            return delegate.removeDomain(domain);
+        }
+
+        @Override
+        public boolean updateDomain(@NonNull com.cloudbees.plugins.credentials.domains.Domain current,
+                                    @NonNull com.cloudbees.plugins.credentials.domains.Domain replacement)
+                throws IOException {
+            return delegate.updateDomain(current, replacement);
+        }
+
+        @Override
+        public boolean addCredentials(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain,
+                                      @NonNull Credentials credentials) throws IOException {
+            return delegate.addCredentials(domain, credentials);
+        }
+
+        @Override
+        public boolean removeCredentials(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain,
+                                         @NonNull Credentials credentials) throws IOException {
+            return delegate.removeCredentials(domain, credentials);
+        }
+
+        @Override
+        public boolean updateCredentials(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain,
+                                         @NonNull Credentials current,
+                                         @NonNull Credentials replacement) throws IOException {
+            return delegate.updateCredentials(domain, current, replacement);
+        }
+
+        @Nullable
+        @Override
+        public CredentialsStoreAction getStoreAction() {
+            return delegate.getStoreAction();
+        }
+
+        @Override
+        public void save() throws IOException {
+            delegate.save();
+        }
+
+        @CheckForNull
+        @Override
+        public String getRelativeLinkToContext() {
+            return delegate.getRelativeLinkToContext();
+        }
+
+        @CheckForNull
+        @Override
+        public String getRelativeLinkToAction() {
+            return delegate.getRelativeLinkToAction();
+        }
+
+        @CheckForNull
+        @Override
+        public String getRelativeLinkTo(com.cloudbees.plugins.credentials.domains.Domain domain) {
+            return delegate.getRelativeLinkTo(domain);
+        }
+
+        @Override
+        public String getDisplayName() {
+            return delegate.getDisplayName();
+        }
+
+        @Override
+        protected boolean _isApplicable(Descriptor<?> descriptor) {
+            return delegate._isApplicable(descriptor);
+        }
+    }
+
     /**
      * Helper method to get the default authentication to use for an {@link Item}.
      */
@@ -879,11 +1062,14 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
         }
         var g = itemGroup;
         LOGGER.fine(() -> "looking for " + id + " of " + type + " in " + g);
+        CredentialsApprovalConfiguration.LookupContext approvalCtx =
+                CredentialsApprovalConfiguration.LookupContext.forContext(itemGroup);
+        boolean checkApproval = approvalCtx.hasRestrictions();
         for (CredentialsProvider provider : all()) {
             if (provider.isEnabled(itemGroup) && provider.isApplicable(type)) {
                 LOGGER.fine(() -> "checking " + provider + " for " + id);
                 C credential = provider.getCredentialByIdInItemGroup(id, type, itemGroup, authentication, domainRequirements);
-                if (credential != null) {
+                if (credential != null && (!checkApproval || approvalCtx.isAllowed(provider, credential, true))) {
                     LOGGER.fine(() -> "found " + credential + " in " + provider);
                     return credential;
                 }
@@ -926,11 +1112,14 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
             domainRequirements = List.of();
         }
         LOGGER.fine(() -> "looking for " + id + " of " + type + " in " + item);
+        CredentialsApprovalConfiguration.LookupContext approvalCtx =
+                CredentialsApprovalConfiguration.LookupContext.forContext(item);
+        boolean checkApproval = approvalCtx.hasRestrictions();
         for (CredentialsProvider provider : all()) {
             if (provider.isEnabled(item) && provider.isApplicable(type)) {
                 LOGGER.fine(() -> "checking " + provider + " for " + id);
                 C credential = provider.getCredentialByIdInItem(id, type, item, authentication, domainRequirements);
-                if (credential != null) {
+                if (credential != null && (!checkApproval || approvalCtx.isAllowed(provider, credential, true))) {
                     LOGGER.fine(() -> "found " + credential + " in " + provider);
                     return credential;
                 }

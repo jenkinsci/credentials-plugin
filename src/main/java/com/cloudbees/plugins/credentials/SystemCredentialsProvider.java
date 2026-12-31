@@ -265,8 +265,9 @@ public class SystemCredentialsProvider extends AbstractDescribableImpl<SystemCre
         checkPermission(CredentialsProvider.MANAGE_DOMAINS);
         Map<Domain, List<Credentials>> domainCredentialsMap = getDomainCredentialsMap();
         if (domainCredentialsMap.containsKey(domain)) {
-            domainCredentialsMap.remove(domain);
+            List<Credentials> removed = domainCredentialsMap.remove(domain);
             checkedSave(CredentialsProvider.MANAGE_DOMAINS);
+            CredentialsApprovalConfiguration.onCredentialsRemoved(ProviderImpl.class.getName(), removed);
             return true;
         }
         return false;
@@ -334,6 +335,7 @@ public class SystemCredentialsProvider extends AbstractDescribableImpl<SystemCre
             }
             list.remove(credentials);
             checkedSave(CredentialsProvider.DELETE);
+            CredentialsApprovalConfiguration.onCredentialRemoved(ProviderImpl.class.getName(), credentials);
             return true;
         }
         return false;

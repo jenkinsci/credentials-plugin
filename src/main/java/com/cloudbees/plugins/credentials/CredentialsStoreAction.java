@@ -940,7 +940,12 @@ public abstract class CredentialsStoreAction
                 return HttpResponses.status(400);
             }
             getStore().checkPermission(MANAGE_DOMAINS);
+            List<Credentials> existing = getStore().getCredentials(domain);
             if (getStore().removeDomain(domain)) {
+                CredentialsProvider provider = getStore().getProvider();
+                if (provider != null) {
+                    CredentialsApprovalConfiguration.onCredentialsRemoved(provider.getClass().getName(), existing);
+                }
                 return HttpResponses.redirectTo("../..");
             }
             return HttpResponses.redirectToDot();
@@ -973,7 +978,12 @@ public abstract class CredentialsStoreAction
                 return;
             }
             if (req.getMethod().equals("DELETE") && getStore().isDomainsModifiable()) {
+                List<Credentials> existing = getStore().getCredentials(domain);
                 if (getStore().removeDomain(domain)) {
+                    CredentialsProvider provider = getStore().getProvider();
+                    if (provider != null) {
+                        CredentialsApprovalConfiguration.onCredentialsRemoved(provider.getClass().getName(), existing);
+                    }
                     return;
                 } else {
                     rsp.sendError(HttpServletResponse.SC_CONFLICT);
@@ -1315,6 +1325,10 @@ public abstract class CredentialsStoreAction
             boolean jsonResponse = acceptHeader != null && acceptHeader.contains("application/json");
 
             if (getStore().removeCredentials(domain.getDomain(), credentials)) {
+                CredentialsProvider provider = getStore().getProvider();
+                if (provider != null) {
+                    CredentialsApprovalConfiguration.onCredentialRemoved(provider.getClass().getName(), credentials);
+                }
                 if (jsonResponse) {
                     return HttpResponses.okJSON(new JSONObject()
                             .element("message", "Credentials deleted")
@@ -1565,6 +1579,10 @@ public abstract class CredentialsStoreAction
             if (req.getMethod().equals("DELETE")) {
                 getStore().checkPermission(DELETE);
                 if (getStore().removeCredentials(domain.getDomain(), credentials)) {
+                    CredentialsProvider provider = getStore().getProvider();
+                    if (provider != null) {
+                        CredentialsApprovalConfiguration.onCredentialRemoved(provider.getClass().getName(), credentials);
+                    }
                     return;
                 } else {
                     rsp.sendError(HttpServletResponse.SC_CONFLICT);
