@@ -66,6 +66,7 @@ class CredentialsApprovalRestartTest {
             // Declarative pre-approval in GlobalConfiguration XML
             config.setRestrictions(List.of(new CredentialRestriction(
                     CredentialsApprovalConfiguration.DEFAULT_PROVIDER,
+                    "",
                     "restart-cred",
                     List.of(new ApprovedItem(team.getFullName())))));
             // Runtime approval in credentialsApproval.xml
@@ -81,7 +82,7 @@ class CredentialsApprovalRestartTest {
         sessions.then(r -> {
             CredentialsApprovalConfiguration config = CredentialsApprovalConfiguration.get();
             assertNotNull(config);
-            assertTrue(config.isRestricted(CredentialsApprovalConfiguration.DEFAULT_PROVIDER, "restart-cred"));
+            assertTrue(config.isRestricted(CredentialsApprovalConfiguration.DEFAULT_PROVIDER, "", "restart-cred"));
             assertThat(config.getRuntimeApprovals(), hasSize(1));
             assertEquals("runtime-approved", config.getRuntimeApprovals().get(0).getItemFullName());
             assertThat(config.getPendingApprovals(), hasSize(1));

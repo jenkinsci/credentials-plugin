@@ -6,6 +6,7 @@ document.addEventListener("click", function (event) {
   event.preventDefault();
   var params = new URLSearchParams();
   params.set("provider", button.dataset.provider || "");
+  params.set("storeContext", button.dataset.storeContext || "");
   params.set("credentialId", button.dataset.credentialId || "");
   params.set("itemFullName", button.dataset.itemFullName || "");
   fetch(button.dataset.actionUrl, {

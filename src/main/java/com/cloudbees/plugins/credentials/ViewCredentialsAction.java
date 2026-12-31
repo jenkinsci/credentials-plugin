@@ -278,7 +278,13 @@ public class ViewCredentialsAction implements Action, IconSpec, AccessControlled
                         if (scope != null && !scope.isVisible(context)) {
                             continue;
                         }
-                        if (checkApproval && provider != null && !approvalCtx.isAllowed(provider, c, false)) {
+                        if (checkApproval
+                                && provider != null
+                                && p.getContext() != context
+                                && !approvalCtx.isAllowedInStore(
+                                        provider,
+                                        CredentialsApprovalConfiguration.storeContextOf(p.getContext()),
+                                        c)) {
                             continue;
                         }
                         boolean masked;

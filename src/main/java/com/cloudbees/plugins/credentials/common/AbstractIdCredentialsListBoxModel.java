@@ -23,6 +23,7 @@
  */
 package com.cloudbees.plugins.credentials.common;
 
+import com.cloudbees.plugins.credentials.CredentialsApprovalConfiguration;
 import com.cloudbees.plugins.credentials.CredentialsMatcher;
 import com.cloudbees.plugins.credentials.CredentialsMatchers;
 import com.cloudbees.plugins.credentials.CredentialsProvider;
@@ -522,12 +523,15 @@ public abstract class AbstractIdCredentialsListBoxModel<T extends AbstractIdCred
      * @see CredentialsProvider#listCredentialsInItem(Class, Item, Authentication, List, CredentialsMatcher)
      * @since TODO
      */
+    private transient Item lastItemContext;
+
     public AbstractIdCredentialsListBoxModel<T, C> includeMatchingAs(@NonNull Authentication authentication,
                                                                      @Nullable Item context,
                                                                      @NonNull Class<? extends C> type,
                                                                      @NonNull
                                                                              List<DomainRequirement> domainRequirements,
                                                                      @NonNull CredentialsMatcher matcher) {
+        this.lastItemContext = context;
         addMissing(CredentialsProvider.listCredentialsInItem(type, context, authentication, domainRequirements, matcher));
         return this;
     }
@@ -587,7 +591,11 @@ public abstract class AbstractIdCredentialsListBoxModel<T extends AbstractIdCred
         }
         // the current should be the first (unless the first is the empty selection
         int index = isEmpty() ? 0 : "".equals(get(0).value) ? 1 : 0;
-        add(index, new Option(Messages.AbstractIdCredentialsListBoxModel_CurrentSelection(), value));
+        String unapprovedLabel = CredentialsApprovalConfiguration.getUnapprovedLabelForItem(lastItemContext, value);
+        String displayName = unapprovedLabel != null
+                ? unapprovedLabel
+                : Messages.AbstractIdCredentialsListBoxModel_CurrentSelection();
+        add(index, new Option(displayName, value));
         return this;
     }
 

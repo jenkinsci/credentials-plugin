@@ -160,6 +160,20 @@ public class UserCredentialsProvider extends CredentialsProvider {
     }
 
     /**
+     * Collects all credential IDs currently stored across all domains for {@code user} without
+     * requiring {@code user == User.current()}. Used internally by credential approval scoping and
+     * cleanup listeners.
+     */
+    @NonNull
+    static java.util.Set<String> getLiveCredentialIds(@NonNull User user) {
+        UserCredentialsProperty property = user.getProperty(UserCredentialsProperty.class);
+        if (property == null) {
+            return java.util.Set.of();
+        }
+        return property.collectLiveCredentialIds();
+    }
+
+    /**
      * Need a user property to hold the user's personal credentials.
      */
     public static class UserCredentialsProperty extends UserProperty {
@@ -309,13 +323,34 @@ public class UserCredentialsProvider extends CredentialsProvider {
         /**
          * Implementation for {@link StoreImpl} to delegate to while keeping the lock synchronization simple.
          */
+        @SuppressWarnings("deprecation")
+        @NonNull
+        private synchronized java.util.Set<String> collectLiveCredentialIds() {
+            Map<Domain, List<Credentials>> map =
+                    domainCredentialsMap = DomainCredentials.migrateListToMap(domainCredentialsMap, credentials);
+            java.util.Set<String> ids = new java.util.HashSet<>();
+            for (List<Credentials> list : map.values()) {
+                if (list == null) {
+                    continue;
+                }
+                for (Credentials c : list) {
+                    if (c instanceof IdCredentials id) {
+                        String normId = CredentialsApprovalConfiguration.normalizeCredentialId(id.getId());
+                        if (normId != null) {
+                            ids.add(normId);
+                        }
+                    }
+                }
+            }
+            return ids;
+        }
+
         private synchronized boolean removeDomain(@NonNull Domain domain) throws IOException {
             checkPermission(CredentialsProvider.MANAGE_DOMAINS);
             Map<Domain, List<Credentials>> domainCredentialsMap = getDomainCredentialsMap();
             if (domainCredentialsMap.containsKey(domain)) {
-                List<Credentials> removed = domainCredentialsMap.remove(domain);
+                domainCredentialsMap.remove(domain);
                 save();
-                CredentialsApprovalConfiguration.onCredentialsRemoved(UserCredentialsProvider.class.getName(), removed);
                 return true;
             }
             return false;
@@ -384,7 +419,6 @@ public class UserCredentialsProvider extends CredentialsProvider {
                 }
                 list.remove(credentials);
                 save();
-                CredentialsApprovalConfiguration.onCredentialRemoved(UserCredentialsProvider.class.getName(), credentials);
                 return true;
             }
             return false;

@@ -389,7 +389,7 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
                 LOGGER.fine(() -> "checking " + provider + " for " + type);
                 try {
                     for (C c : provider.getCredentialsInItemGroup(type, itemGroup, authentication, domainRequirements)) {
-                        if (checkApproval && !approvalCtx.isAllowed(provider, c, false)) {
+                        if (checkApproval && !approvalCtx.isAllowed(provider, c, authentication, false, null)) {
                             continue;
                         }
                         if (!(c instanceof IdCredentials) || ids.add(((IdCredentials) c).getId())) {
@@ -463,7 +463,7 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
         for (CredentialsProvider provider : all()) {
             if (provider.isEnabled(itemGroup) && provider.isApplicable(type)) {
                 CredentialsMatcher effectiveMatcher = checkApproval
-                        ? approvalMatcherFor(approvalCtx, provider, matcher)
+                        ? approvalMatcherFor(approvalCtx, provider, authentication, matcher)
                         : matcher;
                 try {
                     for (ListBoxModel.Option option : provider.getCredentialIdsInItemGroup(
@@ -577,7 +577,7 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
                 LOGGER.fine(() -> "checking " + provider + " for " + type);
                 try {
                     for (C c: provider.getCredentialsInItem(type, item, authentication, domainRequirements)) {
-                        if (checkApproval && !approvalCtx.isAllowed(provider, c, false)) {
+                        if (checkApproval && !approvalCtx.isAllowed(provider, c, authentication, false, null)) {
                             continue;
                         }
                         if (!(c instanceof IdCredentials) || ids.add(((IdCredentials) c).getId())) {
@@ -657,7 +657,7 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
         for (CredentialsProvider provider : all()) {
             if (provider.isEnabled(item) && provider.isApplicable(type)) {
                 CredentialsMatcher effectiveMatcher = checkApproval
-                        ? approvalMatcherFor(approvalCtx, provider, baseMatcher)
+                        ? approvalMatcherFor(approvalCtx, provider, authentication, baseMatcher)
                         : baseMatcher;
                 try {
                     for (ListBoxModel.Option option : provider.getCredentialIdsInItem(
@@ -752,13 +752,6 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
                         }
                         next = p.getStore(current);
                         if (next != null) {
-                            if (context instanceof Item && next.getContext() != context) {
-                                CredentialsApprovalConfiguration.LookupContext approvalCtx =
-                                        CredentialsApprovalConfiguration.LookupContext.forContext(context);
-                                if (approvalCtx.hasRestrictions()) {
-                                    next = new ApprovalFilteringCredentialsStore(next, p, approvalCtx);
-                                }
-                            }
                             return true;
                         }
                     }
@@ -872,151 +865,10 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
     private static CredentialsMatcher approvalMatcherFor(
             @NonNull CredentialsApprovalConfiguration.LookupContext approvalCtx,
             @NonNull CredentialsProvider provider,
+            @Nullable Authentication authentication,
             @CheckForNull CredentialsMatcher matcher) {
-        CredentialsMatcher approvalMatcher = c -> approvalCtx.isAllowed(provider, c, false);
+        CredentialsMatcher approvalMatcher = c -> approvalCtx.isAllowed(provider, c, authentication, false, null);
         return matcher == null ? approvalMatcher : CredentialsMatchers.allOf(matcher, approvalMatcher);
-    }
-
-    /**
-     * Delegating {@link CredentialsStore} wrapper returned by {@link #lookupStores(ModelObject)}
-     * for inherited parent stores in an {@link Item} context when credential restrictions exist.
-     */
-    private static final class ApprovalFilteringCredentialsStore extends CredentialsStore {
-
-        private final CredentialsStore delegate;
-        private final CredentialsProvider provider;
-        private final CredentialsApprovalConfiguration.LookupContext approvalCtx;
-
-        ApprovalFilteringCredentialsStore(@NonNull CredentialsStore delegate,
-                                          @NonNull CredentialsProvider provider,
-                                          @NonNull CredentialsApprovalConfiguration.LookupContext approvalCtx) {
-            super(provider.getClass());
-            this.delegate = delegate;
-            this.provider = provider;
-            this.approvalCtx = approvalCtx;
-        }
-
-        @NonNull
-        @Override
-        public ModelObject getContext() {
-            return delegate.getContext();
-        }
-
-        @Override
-        public boolean hasPermission2(@NonNull Authentication a, @NonNull Permission permission) {
-            return delegate.hasPermission2(a, permission);
-        }
-
-        @NonNull
-        @Override
-        public ACL getACL() {
-            return delegate.getACL();
-        }
-
-        @NonNull
-        @Override
-        public List<com.cloudbees.plugins.credentials.domains.Domain> getDomains() {
-            return delegate.getDomains();
-        }
-
-        @CheckForNull
-        @Override
-        public com.cloudbees.plugins.credentials.domains.Domain getDomainByName(@CheckForNull String name) {
-            return delegate.getDomainByName(name);
-        }
-
-        @NonNull
-        @Override
-        public List<Credentials> getCredentials(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain) {
-            List<Credentials> raw = delegate.getCredentials(domain);
-            if (raw.isEmpty()) {
-                return raw;
-            }
-            List<Credentials> filtered = new ArrayList<>(raw.size());
-            for (Credentials c : raw) {
-                if (approvalCtx.isAllowed(provider, c, false)) {
-                    filtered.add(c);
-                }
-            }
-            return Collections.unmodifiableList(filtered);
-        }
-
-        @Override
-        public boolean addDomain(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain,
-                                 List<Credentials> credentials) throws IOException {
-            return delegate.addDomain(domain, credentials);
-        }
-
-        @Override
-        public boolean removeDomain(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain)
-                throws IOException {
-            return delegate.removeDomain(domain);
-        }
-
-        @Override
-        public boolean updateDomain(@NonNull com.cloudbees.plugins.credentials.domains.Domain current,
-                                    @NonNull com.cloudbees.plugins.credentials.domains.Domain replacement)
-                throws IOException {
-            return delegate.updateDomain(current, replacement);
-        }
-
-        @Override
-        public boolean addCredentials(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain,
-                                      @NonNull Credentials credentials) throws IOException {
-            return delegate.addCredentials(domain, credentials);
-        }
-
-        @Override
-        public boolean removeCredentials(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain,
-                                         @NonNull Credentials credentials) throws IOException {
-            return delegate.removeCredentials(domain, credentials);
-        }
-
-        @Override
-        public boolean updateCredentials(@NonNull com.cloudbees.plugins.credentials.domains.Domain domain,
-                                         @NonNull Credentials current,
-                                         @NonNull Credentials replacement) throws IOException {
-            return delegate.updateCredentials(domain, current, replacement);
-        }
-
-        @Nullable
-        @Override
-        public CredentialsStoreAction getStoreAction() {
-            return delegate.getStoreAction();
-        }
-
-        @Override
-        public void save() throws IOException {
-            delegate.save();
-        }
-
-        @CheckForNull
-        @Override
-        public String getRelativeLinkToContext() {
-            return delegate.getRelativeLinkToContext();
-        }
-
-        @CheckForNull
-        @Override
-        public String getRelativeLinkToAction() {
-            return delegate.getRelativeLinkToAction();
-        }
-
-        @CheckForNull
-        @Override
-        public String getRelativeLinkTo(com.cloudbees.plugins.credentials.domains.Domain domain) {
-            return delegate.getRelativeLinkTo(domain);
-        }
-
-        @Override
-        public String getDisplayName() {
-            return delegate.getDisplayName();
-        }
-
-        @Override
-        protected boolean _isApplicable(Descriptor<?> descriptor) {
-            return delegate._isApplicable(descriptor);
-        }
     }
 
     /**
@@ -1069,7 +921,7 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
             if (provider.isEnabled(itemGroup) && provider.isApplicable(type)) {
                 LOGGER.fine(() -> "checking " + provider + " for " + id);
                 C credential = provider.getCredentialByIdInItemGroup(id, type, itemGroup, authentication, domainRequirements);
-                if (credential != null && (!checkApproval || approvalCtx.isAllowed(provider, credential, true))) {
+                if (credential != null && (!checkApproval || approvalCtx.isAllowed(provider, credential, authentication, true, null))) {
                     LOGGER.fine(() -> "found " + credential + " in " + provider);
                     return credential;
                 }
@@ -1097,6 +949,17 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
                                                                        @Nullable Item item,
                                                                        @Nullable Authentication authentication,
                                                                        @Nullable List<DomainRequirement> domainRequirements) {
+        return findCredentialByIdInItemInternal(id, type, item, authentication, domainRequirements, null);
+    }
+
+    @CheckForNull
+    private static <C extends IdCredentials> C findCredentialByIdInItemInternal(
+            @NonNull String id,
+            @NonNull Class<C> type,
+            @Nullable Item item,
+            @Nullable Authentication authentication,
+            @Nullable List<DomainRequirement> domainRequirements,
+            @CheckForNull CredentialsApprovalConfiguration.BlockedTracker blockedTracker) {
         Objects.requireNonNull(id);
         Objects.requireNonNull(type);
         if (item == null) {
@@ -1119,7 +982,9 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
             if (provider.isEnabled(item) && provider.isApplicable(type)) {
                 LOGGER.fine(() -> "checking " + provider + " for " + id);
                 C credential = provider.getCredentialByIdInItem(id, type, item, authentication, domainRequirements);
-                if (credential != null && (!checkApproval || approvalCtx.isAllowed(provider, credential, true))) {
+                if (credential != null
+                        && (!checkApproval || approvalCtx.isAllowed(
+                                provider, credential, authentication, blockedTracker == null, blockedTracker))) {
                     LOGGER.fine(() -> "found " + credential + " in " + provider);
                     return credential;
                 }
@@ -1203,6 +1068,8 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
             isDefaultValue = binding.isDefaultValue();
             id = Util.fixNull(binding.getCredentialsId());
         }
+        CredentialsApprovalConfiguration.BlockedTracker blockedTracker =
+                new CredentialsApprovalConfiguration.BlockedTracker();
         // non parameters or default parameter values can only come from the job's context
         if (!isParameter || isDefaultValue) {
             // we use the default authentication of the job as those are the only ones that can be configured
@@ -1210,10 +1077,15 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
             // as you would have no way to configure it
             Authentication runAuth = CredentialsProvider.getDefaultAuthenticationOf2(run.getParent());
             // we want the credentials available to the user the build is running as
-            C credential = findCredentialByIdInItem(id, type, run.getParent(), runAuth, domainRequirements);
+            C credential = findCredentialByIdInItemInternal(
+                    id, type, run.getParent(), runAuth, domainRequirements, blockedTracker);
             // if that user can use the item's credentials, try those too
             if (credential == null && runAuth != ACL.SYSTEM2 && run.hasPermission2(runAuth, CredentialsProvider.USE_ITEM)) {
-                credential = findCredentialByIdInItem(id, type, run.getParent(), ACL.SYSTEM2, domainRequirements);
+                credential = findCredentialByIdInItemInternal(
+                        id, type, run.getParent(), ACL.SYSTEM2, domainRequirements, blockedTracker);
+            }
+            if (credential == null && blockedTracker.isBlocked()) {
+                throw handleBlockedCredential(run, blockedTracker);
             }
             // TODO should this be calling track?
             return contextualize(type, credential, run);
@@ -1226,14 +1098,16 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
             // the user triggered this job directly and they are allowed to supply their own credentials, so
             // search those first. We do not want to follow the chain for the user's authentication
             // though, as there is no way to limit how far the passed-through parameters can be used
-            result = findCredentialByIdInItem(id, type, run.getParent(), a, domainRequirements);
+            result = findCredentialByIdInItemInternal(
+                    id, type, run.getParent(), a, domainRequirements, blockedTracker);
         }
         if (result == null && inputUserId != null) {
             final User inputUser = User.getById(inputUserId, false);
             if (inputUser != null) {
                 final Authentication inputAuth = inputUser.impersonate2();
                 if (run.hasPermission2(inputAuth, CredentialsProvider.USE_OWN)) {
-                    result = findCredentialByIdInItem(id, type, run.getParent(), inputAuth, domainRequirements);
+                    result = findCredentialByIdInItemInternal(
+                            id, type, run.getParent(), inputAuth, domainRequirements, blockedTracker);
                 }
             }
         }
@@ -1244,11 +1118,16 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
             // as you would have no way to configure it
             Authentication runAuth = CredentialsProvider.getDefaultAuthenticationOf2(run.getParent());
             // we want the credentials available to the user the build is running as
-            result = findCredentialByIdInItem(id, type, run.getParent(), runAuth, domainRequirements);
+            result = findCredentialByIdInItemInternal(
+                    id, type, run.getParent(), runAuth, domainRequirements, blockedTracker);
             // if that user can use the item's credentials, try those too
             if (result == null && runAuth != ACL.SYSTEM2 && run.hasPermission2(runAuth, CredentialsProvider.USE_ITEM)) {
-                result = findCredentialByIdInItem(id, type, run.getParent(), ACL.SYSTEM2, domainRequirements);
+                result = findCredentialByIdInItemInternal(
+                        id, type, run.getParent(), ACL.SYSTEM2, domainRequirements, blockedTracker);
             }
+        }
+        if (result == null && blockedTracker.isBlocked()) {
+            throw handleBlockedCredential(run, blockedTracker);
         }
         // if the run has not completed yet then we can safely assume that the credential is being used for this run
         // so we will track it's usage. We use isLogUpdated() as it could be used during post production
@@ -1256,6 +1135,54 @@ public abstract class CredentialsProvider extends Descriptor<CredentialsProvider
             track(run, result);
         }
         return contextualize(type, result, run);
+    }
+
+    @NonNull
+    private static CredentialApprovalRequiredException handleBlockedCredential(
+            @NonNull Run<?, ?> run,
+            @NonNull CredentialsApprovalConfiguration.BlockedTracker tracker) {
+        String requester = null;
+        Map.Entry<User, Run<?, ?>> trig = triggeredBy(run);
+        if (trig != null) {
+            requester = trig.getKey().getId();
+        } else {
+            Cause.UserIdCause userCause = run.getCause(Cause.UserIdCause.class);
+            String userId = userCause != null ? userCause.getUserId() : null;
+            if (userId != null && !userId.isBlank()) {
+                requester = userId;
+            } else {
+                Authentication current = Jenkins.getAuthentication2();
+                if (current != null
+                        && !ACL.SYSTEM2.equals(current)
+                        && !Jenkins.ANONYMOUS2.equals(current)) {
+                    requester = current.getName();
+                }
+            }
+        }
+        CredentialsApprovalConfiguration config = CredentialsApprovalConfiguration.get();
+        if (config != null) {
+            config.getRuntimeState().recordPendingIfAbsent(
+                    tracker.getProvider(),
+                    tracker.getStoreContext(),
+                    tracker.getCredentialId(),
+                    tracker.getApprovalPath(),
+                    tracker.isInheritParentApprovals(),
+                    requester,
+                    run.getUrl(),
+                    run.getFullDisplayName());
+        }
+        CredentialApprovalRequiredAction.recordOnRun(
+                run,
+                tracker.getProvider(),
+                tracker.getStoreContext(),
+                tracker.getCredentialId(),
+                tracker.getApprovalPath(),
+                requester);
+        String approvalUrl = run.getParent().getUrl() + CredentialApprovalsJobAction.URL_NAME + "/";
+        return new CredentialApprovalRequiredException(
+                tracker.getCredentialId(),
+                tracker.getApprovalPath(),
+                approvalUrl);
     }
 
     @CheckForNull
