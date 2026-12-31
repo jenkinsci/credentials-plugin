@@ -206,6 +206,7 @@ public class SystemCredentialsProvider extends AbstractDescribableImpl<SystemCre
      */
     public synchronized void setDomainCredentialsMap(Map<Domain, List<Credentials>> domainCredentialsMap) {
         this.domainCredentialsMap = DomainCredentials.toCopyOnWriteMap(domainCredentialsMap);
+        CredentialsApprovalConfiguration.reconcileSystemStore(this);
     }
 
     /**

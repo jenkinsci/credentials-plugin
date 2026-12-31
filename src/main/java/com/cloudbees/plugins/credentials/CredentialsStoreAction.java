@@ -1438,23 +1438,30 @@ public abstract class CredentialsStoreAction
                 return HttpResponses.redirectToDot();
             }
 
-            if (destinationStore.addCredentials(destinationDomain, credentials)) {
-                if (getStore().removeCredentials(domain.getDomain(), credentials)) {
-                    String name = destinationDomain.getName();
-                    String destDomainUrlName = name == null
-                            ? "_" : Util.rawEncode(name);
-                    String redirectUrl = "../../../" + destDomainUrlName
-                            + "/credential/" + getUrlName();
-                    if (jsonResponse) {
-                        return HttpResponses.okJSON(new JSONObject()
-                                .element("message", "Credentials moved")
-                                .element("notificationType", "SUCCESS")
-                                .element("redirectUrl", redirectUrl));
+            CredentialsApprovalConfiguration.beginMove();
+            try {
+                if (destinationStore.addCredentials(destinationDomain, credentials)) {
+                    CredentialsApprovalConfiguration.onCredentialMoved(getStore(), destinationStore, credentials);
+                    if (getStore().removeCredentials(domain.getDomain(), credentials)) {
+                        String name = destinationDomain.getName();
+                        String destDomainUrlName = name == null
+                                ? "_" : Util.rawEncode(name);
+                        String redirectUrl = "../../../" + destDomainUrlName
+                                + "/credential/" + getUrlName();
+                        if (jsonResponse) {
+                            return HttpResponses.okJSON(new JSONObject()
+                                    .element("message", "Credentials moved")
+                                    .element("notificationType", "SUCCESS")
+                                    .element("redirectUrl", redirectUrl));
+                        }
+                        return HttpResponses.redirectTo(redirectUrl);
+                    } else {
+                        CredentialsApprovalConfiguration.onCredentialMoved(destinationStore, getStore(), credentials);
+                        destinationStore.removeCredentials(destinationDomain, credentials);
                     }
-                    return HttpResponses.redirectTo(redirectUrl);
-                } else {
-                    destinationStore.removeCredentials(destinationDomain, credentials);
                 }
+            } finally {
+                CredentialsApprovalConfiguration.endMove();
             }
             if (jsonResponse) {
                 return HttpResponses.okJSON(new JSONObject()

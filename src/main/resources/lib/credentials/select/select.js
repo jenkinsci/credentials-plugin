@@ -201,6 +201,10 @@ window.credentials.refreshAll = function () {
                         }
                     }
 
+                    var control = e.closest('.credentials-select-control');
+                    if (control && control.dataset.unapprovedValue) {
+                        ensureUnapprovedCurrentOption(e, control.dataset.unapprovedValue, control.dataset.unapprovedLabel);
+                    }
                     // if the update changed the current selection, others listening to this control needs to be notified.
                     if (e.value != value) {
                         fireEvent(e, "change");
@@ -317,6 +321,50 @@ if (!window.credentials._clickDelegationInstalled) {
         }
     });
 }
+function ensureUnapprovedCurrentOption(selectEl, unapprovedValue, unapprovedLabel) {
+    if (!selectEl || !unapprovedValue || !unapprovedLabel) {
+        return;
+    }
+    for (var i = 0; i < selectEl.options.length; i++) {
+        if (selectEl.options[i].value === unapprovedValue) {
+            return;
+        }
+    }
+    var option = new Option(unapprovedLabel, unapprovedValue, false, false);
+    if (selectEl.options.length > 0 && selectEl.options[0].value === "") {
+        selectEl.add(option, 1);
+    } else {
+        selectEl.add(option, 0);
+    }
+    if (selectEl.dataset.credentialsUserChanged !== "true") {
+        selectEl.value = unapprovedValue;
+        if (selectEl.value === unapprovedValue) {
+            selectEl.removeAttribute("value");
+        }
+    }
+}
+Behaviour.specify("SELECT.credentials-select", 'credentials-unapproved-select', -200, function (e) {
+    var control = e.closest('.credentials-select-control');
+    if (!control || !control.dataset.unapprovedValue) {
+        return;
+    }
+    var unapprovedValue = control.dataset.unapprovedValue;
+    var unapprovedLabel = control.dataset.unapprovedLabel || unapprovedValue;
+    for (var i = 0; i < e.options.length; i++) {
+        if (e.options[i].value === unapprovedValue) {
+            e.options[i].text = unapprovedLabel;
+        }
+    }
+    if (!e.dataset.credentialsUnapprovedListener) {
+        e.dataset.credentialsUnapprovedListener = "true";
+        e.addEventListener("change", function () {
+            e.dataset.credentialsUserChanged = "true";
+        });
+        e.addEventListener("filled", function () {
+            ensureUnapprovedCurrentOption(e, unapprovedValue, unapprovedLabel);
+        });
+    }
+});
 Behaviour.specify("BUTTON.credentials-add", 'credentials-select', 0, function (e) {
     e.addEventListener("click", window.credentials.add);
     e = null; // avoid memory leak

@@ -128,6 +128,27 @@ public class CredentialsSelectHelper extends Descriptor<CredentialsSelectHelper>
         return context instanceof ModelObject mo ? mo : CredentialsDescriptor.findContextInPath(ModelObject.class);
     }
 
+    /**
+     * Returns a localized {@code "<id> (needs approval)"} label when {@code currentValue} refers
+     * to a restricted credential visible to {@code context} that is not approved for that item.
+     */
+    @CheckForNull
+    @Restricted(NoExternalUse.class)
+    @SuppressWarnings("unused") // used via jelly
+    public String getUnapprovedCurrentLabel(@CheckForNull ModelObject context, @CheckForNull String currentValue) {
+        if (!(context instanceof Item item) || currentValue == null || currentValue.isBlank()) {
+            return null;
+        }
+        String trimmed = currentValue.trim();
+        if (trimmed.startsWith("${") && trimmed.endsWith("}")) {
+            return null;
+        }
+        if (!item.hasPermission(Item.CONFIGURE)) {
+            return null;
+        }
+        return CredentialsApprovalConfiguration.getUnapprovedLabelForItem(item, trimmed);
+    }
+
     @Restricted(NoExternalUse.class)
     public boolean hasOneDomain(Map<String, List<CredentialsStoreAction.DomainWrapper>> storeActions) {
         // Count the number of domain wrappers across all store actions. If there is only one, return true else false
