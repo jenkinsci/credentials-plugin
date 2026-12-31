@@ -24,10 +24,13 @@
 package com.cloudbees.plugins.credentials;
 
 import com.cloudbees.hudson.plugins.folder.Folder;
+import com.cloudbees.plugins.credentials.CredentialsApprovalConfiguration.ApprovedItem;
+import com.cloudbees.plugins.credentials.CredentialsApprovalConfiguration.CredentialRestriction;
 import com.cloudbees.plugins.credentials.common.StandardUsernamePasswordCredentials;
 import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
 import hudson.model.FreeStyleProject;
 import hudson.security.ACL;
+import java.nio.file.Files;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
@@ -46,10 +49,11 @@ class CredentialsApprovalRestartTest {
     private final JenkinsSessionExtension sessions = new JenkinsSessionExtension();
 
     @Test
-    void restrictionsAndPendingApprovalsPersistAcrossJenkinsRestart() throws Throwable {
+    void declarativeAndRuntimeApprovalsPersistAcrossJenkinsRestart() throws Throwable {
         sessions.then(r -> {
             Folder team = r.jenkins.createProject(Folder.class, "team-a");
             team.createProject(FreeStyleProject.class, "deploy");
+            FreeStyleProject runtimeJob = r.createFreeStyleProject("runtime-approved");
             FreeStyleProject unapproved = r.createFreeStyleProject("unapproved-job");
 
             SystemCredentialsProvider.getInstance().getCredentials().add(
@@ -59,28 +63,41 @@ class CredentialsApprovalRestartTest {
 
             CredentialsApprovalConfiguration config = CredentialsApprovalConfiguration.get();
             assertNotNull(config);
-            assertTrue(config.approve("restart-cred", team.getFullName()));
+            // Declarative pre-approval in GlobalConfiguration XML
+            config.setRestrictions(List.of(new CredentialRestriction(
+                    CredentialsApprovalConfiguration.DEFAULT_PROVIDER,
+                    "restart-cred",
+                    List.of(new ApprovedItem(team.getFullName())))));
+            // Runtime approval in credentialsApproval.xml
+            assertTrue(config.approve("restart-cred", runtimeJob.getFullName()));
 
             // Trigger a pending approval for unapproved-job
             assertNull(CredentialsProvider.findCredentialByIdInItem(
                     "restart-cred", StandardUsernamePasswordCredentials.class, unapproved, ACL.SYSTEM2, List.of()));
             assertThat(config.getPendingApprovals(), hasSize(1));
+            assertTrue(Files.exists(r.jenkins.getRootDir().toPath().resolve("credentialsApproval.xml")));
         });
 
         sessions.then(r -> {
             CredentialsApprovalConfiguration config = CredentialsApprovalConfiguration.get();
             assertNotNull(config);
             assertTrue(config.isRestricted(CredentialsApprovalConfiguration.DEFAULT_PROVIDER, "restart-cred"));
+            assertThat(config.getRuntimeApprovals(), hasSize(1));
+            assertEquals("runtime-approved", config.getRuntimeApprovals().get(0).getItemFullName());
             assertThat(config.getPendingApprovals(), hasSize(1));
             assertEquals("unapproved-job", config.getPendingApprovals().get(0).getItemFullName());
 
             FreeStyleProject deploy = r.jenkins.getItemByFullName("team-a/deploy", FreeStyleProject.class);
+            FreeStyleProject runtimeJob = r.jenkins.getItemByFullName("runtime-approved", FreeStyleProject.class);
             FreeStyleProject unapproved = r.jenkins.getItemByFullName("unapproved-job", FreeStyleProject.class);
             assertNotNull(deploy);
+            assertNotNull(runtimeJob);
             assertNotNull(unapproved);
 
             assertNotNull(CredentialsProvider.findCredentialByIdInItem(
                     "restart-cred", StandardUsernamePasswordCredentials.class, deploy, ACL.SYSTEM2, List.of()));
+            assertNotNull(CredentialsProvider.findCredentialByIdInItem(
+                    "restart-cred", StandardUsernamePasswordCredentials.class, runtimeJob, ACL.SYSTEM2, List.of()));
             assertNull(CredentialsProvider.findCredentialByIdInItem(
                     "restart-cred", StandardUsernamePasswordCredentials.class, unapproved, ACL.SYSTEM2, List.of()));
         });

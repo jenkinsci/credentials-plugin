@@ -336,6 +336,178 @@ class CredentialsApprovalScopeTest {
     }
 
     @Test
+    void staleConfigFormAndJobSaveDoNotClobberRuntimeApprovals(JenkinsRule r) throws Exception {
+        FreeStyleProject preApprovedJob = r.createFreeStyleProject("pre-job");
+        FreeStyleProject runtimeJob = r.createFreeStyleProject("runtime-job");
+
+        SystemCredentialsProvider.getInstance().getCredentials().add(
+                new UsernamePasswordCredentialsImpl(CredentialsScope.GLOBAL, "stale-cred", "Stale", "u", "p"));
+        SystemCredentialsProvider.getInstance().save();
+
+        CredentialsApprovalConfiguration config = CredentialsApprovalConfiguration.get();
+        assertNotNull(config);
+        config.setRestrictions(List.of(new CredentialRestriction(
+                CredentialsApprovalConfiguration.DEFAULT_PROVIDER,
+                "stale-cred",
+                List.of(new ApprovedItem(preApprovedJob.getFullName())))));
+
+        // Open System Config page BEFORE runtime approval is granted (stale tab)
+        JenkinsRule.WebClient wc = r.createWebClient();
+        HtmlPage stalePage = wc.goTo("configureCredentials");
+        HtmlForm staleForm = stalePage.getFormByName("config");
+
+        // Concurrently grant a runtime approval for runtimeJob
+        assertTrue(config.approve("stale-cred", runtimeJob.getFullName()));
+        assertNotNull(CredentialsProvider.findCredentialByIdInItem(
+                "stale-cred", StandardUsernamePasswordCredentials.class, runtimeJob, ACL.SYSTEM2, List.of()));
+
+        // Submit the stale System Config form -> runtime approval MUST survive intact
+        r.submit(staleForm);
+        assertNotNull(CredentialsProvider.findCredentialByIdInItem(
+                "stale-cred", StandardUsernamePasswordCredentials.class, runtimeJob, ACL.SYSTEM2, List.of()),
+                "Stale System Config form submit must not clobber runtime approvals");
+        assertNotNull(CredentialsProvider.findCredentialByIdInItem(
+                "stale-cred", StandardUsernamePasswordCredentials.class, preApprovedJob, ACL.SYSTEM2, List.of()));
+
+        // Save the job's config.xml -> runtime approval MUST survive intact
+        runtimeJob.setDescription("updated job config");
+        runtimeJob.save();
+        assertNotNull(CredentialsProvider.findCredentialByIdInItem(
+                "stale-cred", StandardUsernamePasswordCredentials.class, runtimeJob, ACL.SYSTEM2, List.of()),
+                "Saving job config.xml must not affect runtime approvals");
+    }
+
+    @Test
+    void crossFolderMoveInvalidatesRuntimeApprovalWhileSameFolderRenamePreservesIt(JenkinsRule r) throws Exception {
+        Folder teamA = r.jenkins.createProject(Folder.class, "team-a");
+        Folder untrusted = r.jenkins.createProject(Folder.class, "untrusted");
+        FreeStyleProject job = teamA.createProject(FreeStyleProject.class, "deploy");
+
+        SystemCredentialsProvider.getInstance().getCredentials().add(
+                new UsernamePasswordCredentialsImpl(CredentialsScope.GLOBAL, "move-cred", "Move", "u", "p"));
+        SystemCredentialsProvider.getInstance().save();
+
+        CredentialsApprovalConfiguration config = CredentialsApprovalConfiguration.get();
+        assertNotNull(config);
+        config.approve("move-cred", job.getFullName());
+
+        // Same-folder rename preserves runtime approval
+        job.renameTo("deploy-v2");
+        assertNotNull(CredentialsProvider.findCredentialByIdInItem(
+                "move-cred", StandardUsernamePasswordCredentials.class, job, ACL.SYSTEM2, List.of()));
+
+        // Cross-folder move invalidates runtime approval (cannot carry approval into untrusted folder)
+        hudson.model.Items.move(job, untrusted);
+        assertNull(CredentialsProvider.findCredentialByIdInItem(
+                "move-cred", StandardUsernamePasswordCredentials.class, job, ACL.SYSTEM2, List.of()),
+                "Moving an item across folders must invalidate its runtime approval");
+        assertFalse(config.isApproved(CredentialsApprovalConfiguration.DEFAULT_PROVIDER, "move-cred", "untrusted/deploy-v2"));
+    }
+
+    @Test
+    void sharedFolderCredentialsProviderDoesNotLeakToUnapprovedChildren(JenkinsRule r) throws Exception {
+        MockFolder org = r.createFolder("org");
+        MockFolder teamA = org.createProject(MockFolder.class, "team-a");
+        MockFolder teamB = org.createProject(MockFolder.class, "team-b");
+        FreeStyleProject jobA = teamA.createProject(FreeStyleProject.class, "job-a");
+        FreeStyleProject jobB = teamB.createProject(FreeStyleProject.class, "job-b");
+
+        // Define credential in parent folder "org" using MockFolderCredentialsProvider
+        CredentialsStore orgStore = CredentialsProvider.lookupStores(org).iterator().next();
+        orgStore.addCredentials(Domain.global(),
+                new UsernamePasswordCredentialsImpl(CredentialsScope.GLOBAL, "org-secret", "Org Secret", "u", "p"));
+
+        CredentialsApprovalConfiguration config = CredentialsApprovalConfiguration.get();
+        assertNotNull(config);
+        config.approve(MockFolderCredentialsProvider.class.getName(), "org-secret", teamA.getFullName());
+
+        // Approved child folder job can access org-secret
+        assertNotNull(CredentialsProvider.findCredentialByIdInItem(
+                "org-secret", StandardUsernamePasswordCredentials.class, jobA, ACL.SYSTEM2, List.of()));
+
+        // Unapproved sibling folder and its job are blocked across find, lookup, and direct lookupStores
+        assertNull(CredentialsProvider.findCredentialByIdInItem(
+                "org-secret", StandardUsernamePasswordCredentials.class, jobB, ACL.SYSTEM2, List.of()));
+        assertNull(CredentialsProvider.findCredentialByIdInItemGroup(
+                "org-secret", StandardUsernamePasswordCredentials.class, teamB, ACL.SYSTEM2, List.of()));
+        assertThat(CredentialsProvider.lookupCredentialsInItem(
+                StandardUsernamePasswordCredentials.class, jobB, ACL.SYSTEM2, List.of()), empty());
+
+        List<String> directStoreIdsForJobB = new ArrayList<>();
+        for (CredentialsStore store : CredentialsProvider.lookupStores(jobB)) {
+            for (Credentials c : store.getCredentials(Domain.global())) {
+                if (c instanceof StandardUsernamePasswordCredentials sc) {
+                    directStoreIdsForJobB.add(sc.getId());
+                }
+            }
+        }
+        assertThat(directStoreIdsForJobB, empty());
+    }
+
+    @Test
+    void multibranchHierarchyScopingAllowsOnlyApprovedBranch(JenkinsRule r) throws Exception {
+        Folder org = r.jenkins.createProject(Folder.class, "org");
+        Folder multibranch = org.createProject(Folder.class, "my-service");
+        WorkflowJob mainBranch = multibranch.createProject(WorkflowJob.class, "main");
+        WorkflowJob prBranch = multibranch.createProject(WorkflowJob.class, "PR-42");
+
+        SystemCredentialsProvider.getInstance().getCredentials().add(
+                new UsernamePasswordCredentialsImpl(CredentialsScope.GLOBAL, "mb-prod-key", "Prod Key", "u", "p"));
+        SystemCredentialsProvider.getInstance().save();
+
+        CredentialsApprovalConfiguration config = CredentialsApprovalConfiguration.get();
+        assertNotNull(config);
+        // Approve ONLY the main branch, not the parent multibranch project
+        config.approve("mb-prod-key", mainBranch.getFullName());
+
+        assertNotNull(CredentialsProvider.findCredentialByIdInItem(
+                "mb-prod-key", StandardUsernamePasswordCredentials.class, mainBranch, ACL.SYSTEM2, List.of()));
+        assertNull(CredentialsProvider.findCredentialByIdInItem(
+                "mb-prod-key", StandardUsernamePasswordCredentials.class, prBranch, ACL.SYSTEM2, List.of()),
+                "Unapproved PR branch must not inherit main branch approval");
+        assertNull(CredentialsProvider.findCredentialByIdInItemGroup(
+                "mb-prod-key", StandardUsernamePasswordCredentials.class, multibranch, ACL.SYSTEM2, List.of()),
+                "Parent multibranch project must not be over-granted by single branch approval");
+    }
+
+    @Test
+    void revokeRuntimeApprovalEndpointEnforcesAdminAndRequirePost(JenkinsRule r) throws Exception {
+        r.jenkins.setSecurityRealm(r.createDummySecurityRealm());
+        r.jenkins.setAuthorizationStrategy(new MockAuthorizationStrategy()
+                .grant(Jenkins.ADMINISTER).everywhere().to("admin")
+                .grant(Jenkins.READ, Jenkins.SYSTEM_READ).everywhere().to("viewer"));
+
+        CredentialsApprovalConfiguration config = CredentialsApprovalConfiguration.get();
+        assertNotNull(config);
+        config.approve("rev-cred", "rev-job");
+        assertThat(config.getRuntimeApprovals(), hasSize(1));
+
+        String revokeUrl = "descriptorByName/" + CredentialsApprovalConfiguration.class.getName()
+                + "/revokeRuntimeApproval?provider=" + CredentialsApprovalConfiguration.DEFAULT_PROVIDER
+                + "&credentialId=rev-cred&itemFullName=rev-job";
+
+        JenkinsRule.WebClient adminWc = r.createWebClient();
+        adminWc.withBasicCredentials("admin");
+        FailingHttpStatusCodeException getEx = assertThrows(FailingHttpStatusCodeException.class,
+                () -> adminWc.goTo(revokeUrl));
+        assertEquals(HttpURLConnection.HTTP_BAD_METHOD, getEx.getStatusCode());
+
+        JenkinsRule.WebClient viewerWc = r.createWebClient();
+        viewerWc.withBasicCredentials("viewer");
+        WebRequest viewerReq = viewerWc.addCrumb(
+                new WebRequest(r.getURL().toURI().resolve(revokeUrl).toURL(), HttpMethod.POST));
+        FailingHttpStatusCodeException viewerEx = assertThrows(FailingHttpStatusCodeException.class,
+                () -> viewerWc.getPage(viewerReq));
+        assertEquals(HttpURLConnection.HTTP_FORBIDDEN, viewerEx.getStatusCode());
+        assertThat(config.getRuntimeApprovals(), hasSize(1));
+
+        WebRequest adminReq = adminWc.addCrumb(
+                new WebRequest(r.getURL().toURI().resolve(revokeUrl).toURL(), HttpMethod.POST));
+        assertEquals(HttpURLConnection.HTTP_OK, adminWc.getPage(adminReq).getWebResponse().getStatusCode());
+        assertThat(config.getRuntimeApprovals(), empty());
+    }
+
+    @Test
     void viewCredentialsActionAndDirectLookupStoresFilterRestrictedCredentials(JenkinsRule r) throws Exception {
         FreeStyleProject job = r.createFreeStyleProject("view-job");
         SystemCredentialsProvider.getInstance().getCredentials().add(
@@ -505,6 +677,7 @@ class CredentialsApprovalScopeTest {
         }
     }
 
+    @SuppressWarnings("rawtypes")
     @TestExtension("externalCredentialsProviderFilteredByProviderKey")
     public static class CustomExternalProvider extends CredentialsProvider {
 
